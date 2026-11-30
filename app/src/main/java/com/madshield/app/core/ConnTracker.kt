@@ -13,6 +13,12 @@ data class RouteTotals(
     val blocked: Long = 0
 )
 
+/** UDP flow ids start here so they never equal a TCP connection id from [ConnTracker] (those count up from 1). */
+const val UDP_FLOW_ID_BASE = 1L shl 40
+
+/** The transport of a listed connection. TCP rows come from the SOCKS CONNECT path, UDP rows from [UdpRelay] flows. */
+enum class ConnProto { TCP, UDP }
+
 /** One row of the "Connections" page. Built on demand; nothing is kept per row after the page closes. */
 data class ConnView(
     val id: Long,
@@ -26,7 +32,8 @@ data class ConnView(
     val upBytes: Long,
     val downBytes: Long,
     /** How many identical refused requests this row stands for (always 1 for a live connection). */
-    val repeat: Int = 1
+    val repeat: Int = 1,
+    val proto: ConnProto = ConnProto.TCP
 )
 
 data class ConnSnapshot(
@@ -36,6 +43,20 @@ data class ConnSnapshot(
     val directCount: Int,
     val blockedTotal: Long
 )
+
+/**
+ * The same snapshot with UDP flows listed among the open connections, newest first. TCP rows are counted by
+ * [ConnTracker]; UDP flows live in [UdpRelay], so the front joins the two here (pure, so it is tested off-device).
+ */
+fun ConnSnapshot.withFlows(udp: List<ConnView>): ConnSnapshot {
+    if (udp.isEmpty()) return this
+    val all = (active + udp).sortedBy { it.ageMs }
+    return copy(
+        active = all,
+        vpnCount = all.count { it.route == RouteAction.PROXY },
+        directCount = all.count { it.route == RouteAction.DIRECT }
+    )
+}
 
 /**
  * One connection the front is carrying. Created by [ConnTracker.open]; the front adds the bytes it copies and
@@ -84,7 +105,10 @@ class ConnTracker(private val clock: () -> Long = { System.nanoTime() / 1_000_00
         const val MAX_BLOCKED = 40
     }
 
-    private class Refused(val id: Long, val name: String, val hasName: Boolean, val port: Int, var atMs: Long, var count: Int)
+    private class Refused(
+        val id: Long, val name: String, val hasName: Boolean, val port: Int, val proto: ConnProto,
+        var atMs: Long, var count: Int
+    )
 
     private val seq = AtomicLong()
     private val active = ConcurrentHashMap<Long, TrackedConn>()
@@ -113,18 +137,18 @@ class ConnTracker(private val clock: () -> Long = { System.nanoTime() / 1_000_00
     fun close(c: TrackedConn) { active.remove(c.id) }
 
     /** A request the rules refused. Identical consecutive ones fold into one row with a count. */
-    fun blocked(name: String, hasName: Boolean, port: Int) {
+    fun blocked(name: String, hasName: Boolean, port: Int, proto: ConnProto = ConnProto.TCP) {
         blockedTotal.incrementAndGet()
         val now = clock()
         synchronized(refused) {
             val last = refused.peekFirst()
-            if (last != null && last.port == port && last.name == name) {
+            if (last != null && last.port == port && last.name == name && last.proto == proto) {
                 last.count++
                 last.atMs = now
                 return
             }
             if (refused.size >= MAX_BLOCKED) refused.removeLast()
-            refused.addFirst(Refused(seq.incrementAndGet(), name, hasName, port, now, 1))
+            refused.addFirst(Refused(seq.incrementAndGet(), name, hasName, port, proto, now, 1))
         }
     }
 
@@ -139,7 +163,7 @@ class ConnTracker(private val clock: () -> Long = { System.nanoTime() / 1_000_00
             ConnView(it.id, it.name, it.hasName, it.port, it.route, now - it.openedAtMs, it.upBytes(), it.downBytes())
         }
         val gone = synchronized(refused) {
-            refused.map { ConnView(it.id, it.name, it.hasName, it.port, RouteAction.BLOCK, now - it.atMs, 0, 0, it.count) }
+            refused.map { ConnView(it.id, it.name, it.hasName, it.port, RouteAction.BLOCK, now - it.atMs, 0, 0, it.count, it.proto) }
         }
         return ConnSnapshot(
             active = live,

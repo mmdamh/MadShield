@@ -198,6 +198,7 @@ fun main() {
     dohTests()
     linkProfileTests()
     stabilityTests()
+    connectionViewTests()
 
     println(if (fails == 0) "ALL PASSED" else "$fails FAILED")
     if (fails > 0) kotlin.system.exitProcess(1)
@@ -1468,6 +1469,10 @@ fun udpRelayTests() {
         check("udp: a BLOCK rule (name and IP) drops the datagram: no answer", fl.recv(600) == null)
         check("udp: ... and nothing is opened or sent upstream or direct", up.requests.isEmpty() && up.udpSeen.isEmpty() && dir.got.get() == 0)
         check("udp: ... and the drop is counted as a rule block", waitFor(1000) { f.udpStats().droppedBlocked == 2L }.also { if (!it) println("   stats: ${f.udpStats()}") })
+        val blockedRows = f.connections().blocked
+        check("udp: a refused flow is listed among the refused requests as UDP, never among the open connections",
+            blockedRows.any { it.proto == ConnProto.UDP && it.name == "blocked.example" && it.port == 443 } &&
+                blockedRows.any { it.proto == ConnProto.UDP && it.name == "198.51.100.7" } && f.connections().active.none { it.proto == ConnProto.UDP })
         fl.close(); f.stop(); up.close(); dir.close()
     }
     // --- DIRECT: from the app's own socket; the upstream is never contacted
@@ -1481,6 +1486,14 @@ fun udpRelayTests() {
         check("udp: ... without touching the upstream", up.requests.isEmpty() && up.udpSeen.isEmpty())
         val st = f.udpStats()
         check("udp: direct counters", st.toDirect == 1L && st.fromDirect == 1L && st.toUpstream == 0L)
+        // The same flow is listed on the Connections page: UDP, direct, with the bytes of each way.
+        val row = f.connections().active.firstOrNull { it.proto == ConnProto.UDP }
+        check("udp: a flow that sent a datagram is listed as a UDP connection (direct, name/IP, port)",
+            row != null && row.route == RouteAction.DIRECT && row.port == dir.port && row.name == "127.0.0.1" && !row.hasName && row.id >= UDP_FLOW_ID_BASE)
+        check("udp: ... with its bytes each way", waitFor(1000) { f.connections().active.firstOrNull { it.proto == ConnProto.UDP }?.let { it.upBytes == 2L && it.downBytes == 4L } == true })
+        check("udp: ... counted among the direct connections", f.connections().directCount >= 1)
+        check("udp: closing it by its id ends the flow", row != null && f.closeConnection(row.id) && waitFor(2000) { f.connections().active.none { it.proto == ConnProto.UDP } })
+        check("udp: an id that does not exist closes nothing", !f.closeConnection(UDP_FLOW_ID_BASE + 999_999L))
         fl.close(); f.stop(); up.close(); dir.close()
     }
     // --- names: without DoH the NAME goes upstream unresolved

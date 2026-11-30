@@ -498,6 +498,16 @@
     <string name="path_firefox">Foxy (موزیلا)</string>
     <string name="path_warp">WARP</string>
     <string name="path_internet">اینترنت</string>
+    <string name="conn_proto_tcp">TCP</string>
+    <string name="conn_proto_udp">UDP</string>
+    <string name="conn_outbound">خروجی</string>
+    <string name="conn_now">اکنون</string>
+    <string name="conn_total">مجموع</string>
+    <string name="conn_speed_title">سرعت اکنون</string>
+    <string name="route_group_connection">نحوهٔ اتصال</string>
+    <string name="route_group_exit">محل خروج ترافیک</string>
+    <string name="route_glance_title">مسیر شما</string>
+    <string name="path_proxy_port">پورت پروکسی محلی</string>
     <string name="usage_title">مصرف</string>
     <string name="usage_nav_sub">دانلود و آپلود روزانه، Wi-Fi و موبایل</string>
     <string name="usage_today">امروز</string>

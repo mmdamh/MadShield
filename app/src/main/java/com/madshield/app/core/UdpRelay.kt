@@ -75,7 +75,9 @@ class UdpRelay(
     private val directResolver: FrontResolver?,
     private val guardFakeIps: Boolean,
     private val log: (String) -> Unit,
-    private val tuning: Tuning = Tuning()
+    private val tuning: Tuning = Tuning(),
+    /** Called (on the relay thread, once per flow) for a destination the rules refuse: name or IP, whether it is a name, port. */
+    private val onBlocked: ((String, Boolean, Int) -> Unit)? = null
 ) {
     /** [refuseLoopback] is only switched off by the tests, which can only reach 127.0.0.1. */
     class Tuning(
@@ -116,6 +118,16 @@ class UdpRelay(
     /** One hev UDP flow. Everything but [close] and [port] is touched only by the relay thread. */
     inner class Assoc internal constructor(internal val control: Socket, internal val ch: DatagramChannel) {
         val port: Int = ch.socket().localPort
+        /** What the Connections page lists: id, when it opened, where it goes, how it is routed, bytes each way. */
+        internal val id: Long = UDP_FLOW_ID_BASE + flowSeq.incrementAndGet()
+        internal val openedAtMs: Long = System.nanoTime() / 1_000_000L
+        @Volatile internal var flowPort = 0
+        @Volatile internal var flowHasName = false
+        @Volatile internal var flowRoute = RouteAction.PROXY
+        /** Set last: a flow is listed only once it has a destination. */
+        @Volatile internal var flowName: String? = null
+        @Volatile internal var upBytes = 0L
+        @Volatile internal var downBytes = 0L
         @Volatile internal var closed = false
         internal var key: SelectionKey? = null
         internal var client: InetSocketAddress? = null
@@ -158,6 +170,10 @@ class UdpRelay(
 
     // Only the relay thread touches these.
     private val assocs = ArrayList<Assoc>()
+
+    /** Every open association by id, for the Connections page (the list above is touched by the relay thread only). */
+    private val byId = java.util.concurrent.ConcurrentHashMap<Long, Assoc>()
+    private val flowSeq = AtomicLong()
     private val buf = ByteArray(BUF)
     private val bb = ByteBuffer.wrap(buf)
     private val obuf = ByteArray(BUF)
@@ -194,6 +210,36 @@ class UdpRelay(
         droppedNoUpstream = nNoUp, droppedResolve = nResolve, droppedFull = nFull,
         bytesToUpstream = bToUp, bytesFromUpstream = bFromUp, bytesToDirect = bToDirect, bytesFromDirect = bFromDirect
     )
+
+    /**
+     * The flows that have sent a datagram, as Connections rows (newest first is the caller's job). A flow whose
+     * destination the rules refuse carries nothing and is not listed here (it shows among the refused requests).
+     * Reads volatile fields only; safe from any thread.
+     */
+    fun flows(nowMs: Long = System.nanoTime() / 1_000_000L): List<ConnView> {
+        val out = ArrayList<ConnView>(byId.size)
+        for (a in byId.values) {
+            val name = a.flowName ?: continue
+            if (a.closed || a.flowRoute == RouteAction.BLOCK) continue
+            out.add(
+                ConnView(
+                    a.id, name, a.flowHasName, a.flowPort, a.flowRoute, nowMs - a.openedAtMs,
+                    a.upBytes, a.downBytes, 1, ConnProto.UDP
+                )
+            )
+        }
+        return out
+    }
+
+    /** How many flows [flows] would list right now. */
+    fun flowCount(): Int = byId.values.count { it.flowName != null && !it.closed && it.flowRoute != RouteAction.BLOCK }
+
+    /** Ends one flow by the id [flows] gave it. @return true when it existed. */
+    fun closeFlow(id: Long): Boolean {
+        val a = byId[id] ?: return false
+        a.close()
+        return true
+    }
 
     // ------------------------------------------------------------------ public API
 
@@ -236,6 +282,7 @@ class UdpRelay(
             live++
         }
         nOpened.incrementAndGet()
+        byId[a.id] = a
         post {
             if (a.closed) return@post
             assocs.add(a)
@@ -326,6 +373,7 @@ class UdpRelay(
     private fun closeAssoc(a: Assoc) {
         if (a.closed) return
         a.closed = true
+        byId.remove(a.id)
         assocs.remove(a)
         a.key?.cancel()
         runCatching { a.ch.close() }
@@ -373,15 +421,29 @@ class UdpRelay(
             if (same) return a.ckDecision
         }
         val d = if (h.atyp == UdpPacket.ATYP_NAME) {
-            actionCode(matcher.decideDomain(UdpPacket.nameOf(buf, h), h.port))
+            val name = UdpPacket.nameOf(buf, h)
+            val r = matcher.decideDomain(name, h.port)
+            noteFlow(a, name, true, h.port, r)
+            actionCode(r)
         } else {
             val ip = UdpPacket.addrBytes(buf, h)
             if (UdpGuard.check(ip, guardFakeIps, tuning.refuseLoopback) != UdpGuard.Verdict.OK) D_GUARD
-            else actionCode(matcher.decideIp(ip, h.port))
+            else {
+                val r = matcher.decideIp(ip, h.port)
+                noteFlow(a, runCatching { InetAddress.getByAddress(ip).hostAddress }.getOrNull() ?: "?", false, h.port, r)
+                actionCode(r)
+            }
         }
         a.ckAddr = buf.copyOfRange(h.addrOff, h.addrOff + h.addrLen)
         a.ckAtyp = h.atyp; a.ckPort = h.port; a.ckDecision = d
         return d
+    }
+
+    /** Runs once per flow destination (the decision is cached after it), not once per datagram. */
+    private fun noteFlow(a: Assoc, name: String, hasName: Boolean, port: Int, route: RouteAction) {
+        a.flowPort = port; a.flowHasName = hasName; a.flowRoute = route
+        a.flowName = name
+        if (route == RouteAction.BLOCK) onBlocked?.invoke(name, hasName, port)
     }
 
     private fun actionCode(x: RouteAction): Int = when (x) {
@@ -403,7 +465,7 @@ class UdpRelay(
         val d = directFor(a, ip, h.port) ?: return
         bb.clear(); bb.limit(len); bb.position(h.dataOff)
         try {
-            if (d.ch.write(bb) == 0) nFull++ else { nToDirect++; bToDirect += len - h.dataOff }
+            if (d.ch.write(bb) == 0) nFull++ else { nToDirect++; bToDirect += len - h.dataOff; a.upBytes += len - h.dataOff }
         } catch (_: IOException) { nNoUp++ }
     }
 
@@ -436,7 +498,7 @@ class UdpRelay(
         val hs = UdpPacket.ipHeaderSize(d.addrBytes.size)
         UdpPacket.writeIpHeader(buf, HEAD_ROOM - hs, d.addrBytes, d.port)
         bb.limit(HEAD_ROOM + n); bb.position(HEAD_ROOM - hs)
-        if (a.ch.send(bb, client) == 0) nFull++ else { nFromDirect++; bFromDirect += n }
+        if (a.ch.send(bb, client) == 0) nFull++ else { nFromDirect++; bFromDirect += n; a.downBytes += n }
     }
 
     // ---- PROXY
@@ -473,7 +535,7 @@ class UdpRelay(
         val w = when { data === buf -> bb; data === obuf -> obb; else -> ByteBuffer.wrap(data, 0, len) } // else: a queued copy
         w.clear(); w.limit(len); w.position(0)
         try {
-            if (ch.write(w) == 0) nFull++ else { nToUp++; bToUp += len }
+            if (ch.write(w) == 0) nFull++ else { nToUp++; bToUp += len; a.upBytes += len }
         } catch (_: IOException) { nNoUp++ }
     }
 
@@ -576,7 +638,7 @@ class UdpRelay(
         val client = a.client ?: return
         a.lastAt = System.nanoTime()
         bb.limit(n); bb.position(0)
-        if (a.ch.send(bb, client) == 0) nFull++ else { nFromUp++; bFromUp += n }
+        if (a.ch.send(bb, client) == 0) nFull++ else { nFromUp++; bFromUp += n; a.downBytes += n }
     }
 
     // ------------------------------------------------------------------ names

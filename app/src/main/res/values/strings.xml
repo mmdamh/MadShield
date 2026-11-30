@@ -500,6 +500,16 @@
     <string name="path_firefox">Foxy (Mozilla)</string>
     <string name="path_warp">WARP</string>
     <string name="path_internet">Internet</string>
+    <string name="conn_proto_tcp">TCP</string>
+    <string name="conn_proto_udp">UDP</string>
+    <string name="conn_outbound">Outbound</string>
+    <string name="conn_now">Now</string>
+    <string name="conn_total">Total</string>
+    <string name="conn_speed_title">Speed now</string>
+    <string name="route_group_connection">How you connect</string>
+    <string name="route_group_exit">Where traffic leaves</string>
+    <string name="route_glance_title">Your route</string>
+    <string name="path_proxy_port">Local proxy port</string>
     <string name="usage_title">Usage</string>
     <string name="usage_nav_sub">Daily download and upload, Wi-Fi and mobile</string>
     <string name="usage_today">Today</string>

@@ -89,6 +89,9 @@ class RouteFront(
     private val pool: ExecutorService = Executors.newCachedThreadPool { r ->
         Thread(r, "route-front").apply { isDaemon = true }
     }
+    /** Live connections and per-route byte totals, read by the Connections and Usage pages (see [ConnTracker]). */
+    private val tracker = ConnTracker()
+
     private val nProxy = AtomicLong()
     private val nDirect = AtomicLong()
     private val nBlock = AtomicLong()
@@ -97,22 +100,34 @@ class RouteFront(
     private val nUdpRefused = AtomicLong()
     @Volatile private var udpOn: Boolean = options.udpOn
     private val relay: UdpRelay? = if (options.udpCapable) {
-        UdpRelay(upstreamPort, matcher, options.resolver, options.directResolver, options.guardFakeIps, log, options.udpTuning)
+        UdpRelay(
+            upstreamPort, matcher, options.resolver, options.directResolver, options.guardFakeIps, log, options.udpTuning,
+            onBlocked = { name, hasName, port -> tracker.blocked(name, hasName, port, ConnProto.UDP) }
+        )
     } else null
     private val nRefusedFake = AtomicLong()
     private val nRefusedOther = AtomicLong()
     private val nResolveFailed = AtomicLong()
     private val nHeld = AtomicLong()
 
-    /** Live connections and per-route byte totals, read by the Connections and Usage pages (see [ConnTracker]). */
-    private val tracker = ConnTracker()
+    /**
+     * Open connections, newest first (TCP and UDP flows together), plus the last refused requests. Cheap, but only
+     * the open page asks.
+     */
+    fun connections(): ConnSnapshot {
+        val tcp = tracker.snapshot()
+        val udp = relay?.flows() ?: return tcp
+        return tcp.withFlows(udp)
+    }
 
-    /** Open connections, newest first, plus the last refused requests. Cheap, but only the open page asks. */
-    fun connections(): ConnSnapshot = tracker.snapshot()
+    /** Ids from [connections]: TCP ids count up from 1, UDP flow ids start far above (see [UdpRelay]), so they never clash. */
+    fun closeConnection(id: Long): Boolean = tracker.closeConn(id) || (relay?.closeFlow(id) ?: false)
 
-    fun closeConnection(id: Long): Boolean = tracker.closeConn(id)
-
-    fun closeAllConnections(): Int = tracker.closeAll()
+    fun closeAllConnections(): Int {
+        val udp = relay?.flowCount() ?: 0
+        relay?.closeAll()
+        return tracker.closeAll() + udp
+    }
 
     /** Bytes carried so far by route: TCP through this front plus the UDP relay, which counts its own bytes. */
     fun routeTotals(): RouteTotals {
