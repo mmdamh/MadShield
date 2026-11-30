@@ -63,6 +63,8 @@ class EngineProcessManager(private val context: Context) {
         private const val SWAP_VERIFY_MS = 25_000L
         private const val CANCELLED = "\u0000cancelled"
         private const val E2E_EVERY_MS = 90_000L
+        /** The pause of the "wait a moment and probe again" recovery step. */
+        private const val REPROBE_WAIT_MS = 1_500L
         /** Result of the integrity check of this process; null until the first engine start. */
         @Volatile var cachedIntegrity: BinaryIntegrity.Result? = null
             private set
@@ -95,6 +97,8 @@ class EngineProcessManager(private val context: Context) {
 
     /** This connection runs the Foxy engine. */
     val isFirefox: Boolean get() = fx != null
+    /** The last [start] was for the Foxy engine; stays true while that engine is down between restarts (unlike [isFirefox]). */
+    @Volatile private var foxyConnection = false
 
     // ---- custom chain (sing-box), see SingBoxConfig. All null/false unless the chain is SINGBOX.
     @Volatile private var singbox: Process? = null
@@ -153,6 +157,7 @@ class EngineProcessManager(private val context: Context) {
         waitForPreviousToDie()
         chainReady = false
         synchronized(chainLock) { generation++ }
+        foxyConnection = config.engineKind == EngineKind.FIREFOX
         if (config.engineKind == EngineKind.FIREFOX) {
             startFirefox(config, ruleWriter)
             return
@@ -658,6 +663,104 @@ class EngineProcessManager(private val context: Context) {
 
     private fun e2eProbe(port: Int): Boolean =
         E2E_TARGETS.any { (host, p) -> SocksProbe.httpAnswersThrough(TunnelConfig.SOCKS_HOST, port, host, p, E2E_TARGET_TIMEOUT_MS) }
+
+    // ---- Stability layer (update51): the light repairs and the real end-to-end check. None of them stops or starts a process.
+
+    /** What the running engine allows the recovery ladder to do (a step the engine cannot do is never planned). */
+    fun recoveryCaps(): RecoveryCaps = RecoveryCaps(
+        canResetDns = front != null,
+        canReattachBridge = false, // the health loop already re-attaches the bridge itself the moment the engine answers again
+        canRepairHop = false, // a chain link is swapped by [swapChainLink] on the user's request only; no engine swaps one by itself
+        canRecycleUpstream = fx != null, // the Foxy core opens a new upstream session on request; the Aether core has no such call here
+        canSwitchTransport = fx != null // H2 <-> H3 is the Foxy core's choice
+    )
+
+    /** Drops the DNS caches and the DoH client's connection (the routing front's). False when there is no front. */
+    fun resetDns(): Boolean { val f = front ?: return false; f.resetDns(); return true }
+
+    /** Asks the Foxy core for a new upstream session (new address, new handshake) without restarting it. Blocking, up to ~20 s. */
+    fun recycleUpstream(): Boolean {
+        val ep = fx?.endpoint ?: return false
+        return try { ep.client().reconnectUpstream() } catch (_: IOException) { false }
+    }
+
+    /** Tells the Foxy core the network changed ([up] false: no network). Best effort: the core also notices by itself. */
+    fun networkChanged(up: Boolean) {
+        val ep = fx?.endpoint ?: return
+        try { ep.client().networkChanged(up) } catch (_: IOException) { /* the core's own watcher still applies */ }
+    }
+
+    /**
+     * What the Foxy core itself says about its upstream (why the last connect was given up, or why it cannot reach Mozilla),
+     * or null when it says nothing or this is not a Foxy connection. Blocking, short; call from a background thread.
+     */
+    fun upstreamNote(): String? {
+        val ep = fx?.endpoint ?: return null
+        return try {
+            val st = ep.client().status()
+            sequenceOf(st.connectFailure, st.wakeError, if (st.noNetwork) "no network" else "").firstOrNull { it.isNotBlank() }
+        } catch (_: IOException) { null }
+    }
+
+    /**
+     * ONE real end-to-end request through the engine's own listener, with its login. The caller decides when it may run
+     * ([StabilitySupervisor.mayCheckEndToEnd]); this never schedules anything. Blocking, up to a few seconds per target.
+     */
+    fun endToEndNow(): Boolean {
+        val auth = probeAuth
+        val port = probePort
+        return E2E_TARGETS.any { (host, p) ->
+            SocksProbe.httpAnswersThrough(TunnelConfig.SOCKS_HOST, port, host, p, E2E_TARGET_TIMEOUT_MS, auth)
+        }
+    }
+
+    /** The transport the running Foxy core uses now (the detour if one is set, else the user's), or null for other engines. */
+    fun wireInUse(): WireTransport? {
+        if (!foxyConnection) return null
+        val t = FxTransportOverride.current() ?: FxTricks.transport(context)
+        return if (t == FxTransport.H3) WireTransport.H3 else WireTransport.H2
+    }
+
+    /**
+     * Before an engine start: the advisor's transport for THIS start (a detour held in memory), or none when the user's own
+     * is fine. The saved setting is never changed; the detour ends with the connection or when the way back opens.
+     */
+    fun applyTransportAdvice(sup: StabilitySupervisor) {
+        if (!foxyConnection) return
+        val user = if (FxTricks.transport(context) == FxTransport.H3) WireTransport.H3 else WireTransport.H2
+        val advice = sup.transportFor(user)
+        FxTransportOverride.set(
+            if (!advice.isFallback) null else if (advice.transport == WireTransport.H3) FxTransport.H3 else FxTransport.H2
+        )
+    }
+
+    /**
+     * One light recovery step, bounded and blocking (the supervisor checks cancellation between steps). Answers "is the
+     * connection healthy now?". None of them stops the engine, releases the TUN or changes the firewall.
+     */
+    fun lightStep(sup: StabilitySupervisor, step: RecoveryStep): Boolean {
+        when (step) {
+            RecoveryStep.DNS_RESET -> if (!resetDns()) return false
+            RecoveryStep.REPROBE -> try { Thread.sleep(REPROBE_WAIT_MS) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); return false }
+            RecoveryStep.RECYCLE_UPSTREAM -> if (!recycleUpstream()) return false
+            else -> return false // heavier steps belong to the service
+        }
+        return healthyNow(sup)
+    }
+
+    /** The listener answers, and (where the listener alone cannot tell: Foxy, custom chain) one real request goes through. */
+    fun healthyNow(sup: StabilitySupervisor): Boolean {
+        if (!isRunning) return false
+        val listener = SocksProbe.handshakeOk(
+            TunnelConfig.SOCKS_HOST, probePort, PowerPolicy.HEALTH_CONNECT_TIMEOUT_MS, PowerPolicy.HEALTH_READ_TIMEOUT_MS, probeAuth
+        )
+        if (!listener) return false
+        if (fx == null && !singboxActive) return true
+        if (!sup.mayCheckEndToEnd(urgent = true)) return false
+        val good = endToEndNow()
+        sup.endToEndDone(good)
+        return good
+    }
 
     /** Last line sing-box printed (it does not log the UUID / password), for failure messages. */
     private fun singboxLastLine(): String? =

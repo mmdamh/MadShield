@@ -98,7 +98,7 @@ object SocksProbe {
      * all work. Blocking: call from a background thread.
      */
     fun httpAnswersThrough(
-        host: String, port: Int, targetHost: String, targetPort: Int, timeoutMs: Int = 8_000
+        host: String, port: Int, targetHost: String, targetPort: Int, timeoutMs: Int = 8_000, auth: SocksAuth? = null
     ): Boolean =
         try {
             Socket().use { s ->
@@ -106,9 +106,13 @@ object SocksProbe {
                 s.soTimeout = timeoutMs
                 val out = s.getOutputStream()
                 val input = s.getInputStream()
-                out.write(byteArrayOf(5, 1, 0)); out.flush()
-                val hello = ByteArray(2)
-                if (!readFully(input, hello) || hello[0].toInt() != 5 || hello[1].toInt() != 0) return false
+                if (auth != null) {
+                    Socks5Handshake.greet(input, out, auth) // a listener that wants a login (the Foxy core): throws when refused
+                } else {
+                    out.write(byteArrayOf(5, 1, 0)); out.flush()
+                    val hello = ByteArray(2)
+                    if (!readFully(input, hello) || hello[0].toInt() != 5 || hello[1].toInt() != 0) return false
+                }
                 val v4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(targetHost)
                     ?: return false // literal IPv4 only: no name lookup is part of this test
                 val req = java.io.ByteArrayOutputStream()

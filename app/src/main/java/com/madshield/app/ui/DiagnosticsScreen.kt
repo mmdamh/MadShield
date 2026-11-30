@@ -74,6 +74,7 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
     var testing by remember { mutableStateOf(false) }
     var signals by remember { mutableStateOf(LogSignals()) }
     var udpView by remember { mutableStateOf<DiagnosticsHub.UdpView?>(null) }
+    var stabilityLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val window = remember { RateWindow() }
 
@@ -97,6 +98,7 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
         if (!foreground) return@LaunchedEffect
         while (true) {
             udpView = withContext(Dispatchers.IO) { DiagnosticsHub.udpView?.invoke() } // a few counters, no I/O
+            stabilityLines = withContext(Dispatchers.IO) { DiagnosticsHub.stabilityReport?.invoke() ?: emptyList() } // counters in memory, no I/O
             delay(2_000)
             now = System.currentTimeMillis()
         }
@@ -249,6 +251,20 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
                     } else {
                         HelperText(stringResource(R.string.diag_udp_no_counters))
                     }
+                }
+            }
+
+            // ------------------------------------------------------------ stability
+            SectionCard(stringResource(R.string.diag_sec_stability)) {
+                if (stabilityLines.isEmpty()) {
+                    HelperText(stringResource(R.string.diag_stability_none))
+                } else {
+                    stabilityLines.forEach { line ->
+                        val i = line.lastIndexOf(": ")
+                        if (i > 0 && i + 2 < line.length) StatLine(line.substring(0, i), line.substring(i + 2))
+                        else HelperText(line)
+                    }
+                    HelperText(stringResource(R.string.diag_stability_note))
                 }
             }
 

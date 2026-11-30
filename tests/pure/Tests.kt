@@ -197,6 +197,7 @@ fun main() {
 
     dohTests()
     linkProfileTests()
+    stabilityTests()
 
     println(if (fails == 0) "ALL PASSED" else "$fails FAILED")
     if (fails > 0) kotlin.system.exitProcess(1)
@@ -2633,4 +2634,5 @@ private fun backupTests() {
     val store = java.io.File(System.getenv("MADSHIELD_ROOT") ?: ".", "app/src/main/java/com/madshield/app/core/SettingsStore.kt").readText()
     check("backup: a restore writes only keys the app knows, each with its own type", store.contains("backupStringKeys[e.key]") && store.contains("backupSetKeys[e.key]") && store.contains("PrefType.LONG -> Unit"))
     check("backup: the usage-running check keeps the service's file safe", java.io.File(System.getenv("MADSHIELD_ROOT") ?: ".", "app/src/main/java/com/madshield/app/core/BackupStore.kt").readText().contains("if (!allowUsage)"))
+
 }

@@ -13,6 +13,6 @@ files=()
 for f in "$SRC"/core/*.kt "$SRC"/util/*.kt; do
   if ! grep -qE "^import (android|androidx|kotlinx\.coroutines|okhttp3)" "$f"; then files+=("$f"); fi
 done
-"$KOTLINC" "${files[@]}" "$ROOT/tests/pure/Tests.kt" -include-runtime -d "$OUT/t.jar" 2>&1 | grep -v "^warning" || true
+"$KOTLINC" "${files[@]}" "$ROOT"/tests/pure/*.kt -include-runtime -d "$OUT/t.jar" 2>&1 | grep -v "^warning" || true
 java -cp "$OUT/t.jar" TestsKt | tee "$OUT/result.txt"
 grep -q "^ALL PASSED" "$OUT/result.txt"

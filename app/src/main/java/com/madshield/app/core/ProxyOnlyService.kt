@@ -42,6 +42,9 @@ class ProxyOnlyService : Service() {
     private lateinit var chainSwapper: ChainLinkSwapper
     private lateinit var settingsStore: SettingsStore
     private lateinit var netWatcher: NetworkWatcher
+    /** The stability layer of this connection; null between connections. */
+    @Volatile private var stability: StabilitySupervisor? = null
+    @Volatile private var stabilityStartedAt = 0L
     private lateinit var screen: ScreenWatcher
 
     /** The last failed restart was the privacy chain (Psiphon/Tor), not the WARP tunnel: retry slowly, see [ReconnectPolicy]. */
@@ -90,7 +93,7 @@ class ProxyOnlyService : Service() {
             return START_NOT_STICKY
         }
         userRequestedStop = false
-        netWatcher.onChanged = { screen.poke() }
+        netWatcher.onChanged = { screen.poke(); onNetworkEvent() }
         netWatcher.onOffline = { screen.poke() }
         netWatcher.start()
         screen.start()
@@ -182,10 +185,25 @@ class ProxyOnlyService : Service() {
         var firstMissAt = 0L
         val idleTracker = IdleTracker()
         var idle = false
+        // The stability layer (update51), same as in the VPN mode: failure kinds, light repairs before the proxy is reported
+        // failed, adaptive pauses. No tunnel here, so no counters and no half-open check; the end-to-end request is only
+        // used to confirm a repair.
+        val sup = StabilitySupervisor(
+            clock = { android.os.SystemClock.elapsedRealtime() },
+            sink = { RingLogBuffer.append(it) },
+            caps = engine.recoveryCaps()
+        )
+        stability = sup
+        stabilityStartedAt = android.os.SystemClock.elapsedRealtime()
+        DiagnosticsHub.stabilityReport = { sup.report() }
+        var nextLightAt = 0L
+        var lastStalled = false
+        val self = currentCoroutineContext()[Job]
         screen.drain()
         while (currentCoroutineContext().isActive) {
             // Long sleep while idle (screen off, quiet); a screen-on or network change cuts it short.
             if (screen.sleep(PowerPolicy.cadence(isScreenOn(), idle).healthMs)) idleTracker.wake()
+            sup.tick()
             if (engine.swapping) continue // the custom link is being switched on purpose: not an outage
             // No byte counters in proxy-only mode, so only the screen decides.
             val wasIdle = idle
@@ -218,6 +236,8 @@ class ProxyOnlyService : Service() {
             }
             // Alive, but no WireGuard endpoint found in several full scans in a row (the local SOCKS port would still answer).
             val stalled = engine.isRunning && engine.tunnelStalled()
+            lastStalled = stalled
+            sup.cheapProbe()
             // With a chain the local port is Psiphon's/Tor's and answers before the chain really carries traffic, so
             // "healthy" also needs the core's own "is ready" announcement (otherwise a failed restart showed "Connected").
             val ok = engine.isRunning && !stalled &&
@@ -244,6 +264,18 @@ class ProxyOnlyService : Service() {
             idleTracker.wake(); idle = false
             if (misses == 0) firstMissAt = android.os.SystemClock.elapsedRealtime()
             if (engine.chainBroken) lastFailureWasChain = true // a dead custom link: retry on the slow chain schedule
+            // Light recovery first (a stale DNS answer, a dead upstream session): nothing is restarted when one of them heals it.
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (misses >= 1 && engine.isRunning && !stalled && config.quickReconnect && nowMs >= nextLightAt) {
+                val kind = sup.classify(engine.failureReason() ?: engine.upstreamNote(), stalled, engineAlive = true, chainFailure = lastFailureWasChain)
+                val res = sup.runLight(
+                    kind, hopFailed = engine.chainBroken, source = RecoveryGate.Source.HEALTH,
+                    exec = { step -> engine.lightStep(sup, step) },
+                    cancelled = { self?.isActive == false || netWatcher.isOffline() }
+                )
+                if (res.recovered) { misses = 0; continue }
+                nextLightAt = nowMs + 30_000L
+            }
             if (++misses == 2) {
                 RingLogBuffer.append("[proxy] health check failed")
                 AetherController.setState(ConnectionState.Error(engine.failureReason() ?: getString(R.string.state_error)))
@@ -261,9 +293,13 @@ class ProxyOnlyService : Service() {
             if (misses < 2 || engine.isRunning || !config.quickReconnect) continue
 
             recoveries++
-            val pause = ReconnectPolicy.delayMs(recoveries, isScreenOn(), kotlin.random.Random.nextDouble(-1.0, 1.0), lastFailureWasChain)
-            val waiting = ReconnectPolicy.phase(recoveries) == ReconnectPolicy.Phase.WAITING
-            RingLogBuffer.append("[proxy] ${if (waiting) "waiting" else "retry"} #$recoveries in ${pause / 1000}s (or when the network changes)")
+            val kind = sup.classify(engine.failureReason(), lastStalled, engineAlive = false, chainFailure = lastFailureWasChain)
+            engine.wireInUse()?.let { sup.transportFailed(it, kind) }
+            val plan = sup.plan(kind, recoveries, isScreenOn(), kotlin.random.Random.nextDouble(-1.0, 1.0))
+            recoveries = plan.attempt
+            val pause = plan.delayMs
+            val waiting = ReconnectPolicy.phase(recoveries) == ReconnectPolicy.Phase.WAITING || plan.delayMs >= ReconnectPolicy.WAIT_SCREEN_ON_MS
+            RingLogBuffer.append("[proxy] ${if (waiting) "waiting" else "retry"} #$recoveries in ${pause / 1000}s (${kind.label}; or when the network changes)")
             if (waiting) {
                 AetherController.setState(ConnectionState.Error(getString(R.string.state_waiting_retry, (pause / 60_000L).coerceAtLeast(1L).toInt())))
                 postNotification(getString(R.string.notif_waiting))
@@ -278,6 +314,8 @@ class ProxyOnlyService : Service() {
                 recoveries = 1
             }
             currentCoroutineContext().ensureActive()
+            engine.applyTransportAdvice(sup)
+            sup.counters.engineRestarts.incrementAndGet()
             AetherController.setState(ConnectionState.Connecting)
             postNotification(getString(R.string.notif_connecting))
             if (restartEngine(config, secretEnv, chainLink)) {
@@ -322,6 +360,15 @@ class ProxyOnlyService : Service() {
     private fun isScreenOn(): Boolean =
         runCatching { (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive }.getOrDefault(true)
 
+    /** The phone's network changed: forget what was learned about the old one and tell the core, so it does not learn it from a timeout. */
+    private fun onNetworkEvent() {
+        val sup = stability ?: return
+        if (android.os.SystemClock.elapsedRealtime() - stabilityStartedAt < 5_000L) return // the callback's first report on registering
+        if (!engine.isRunning) return
+        sup.onNetworkChanged()
+        scope.launch(Dispatchers.IO) { engine.networkChanged(true) }
+    }
+
     private fun fail(reason: String) {
         RingLogBuffer.append("[proxy] start failed: $reason")
         engine.stop()
@@ -339,6 +386,10 @@ class ProxyOnlyService : Service() {
         screen.stop()
         DiagnosticsHub.engineCpuTicks = null
         DiagnosticsHub.udpView = null
+        DiagnosticsHub.stabilityReport = null
+        stability?.log?.flush()
+        stability = null
+        FxTransportOverride.set(null)
         InsightHub.clear()
         engine.stop()
         RouteMatcher.clearCache()

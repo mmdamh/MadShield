@@ -71,6 +71,13 @@ class AetherVpnService : VpnService() {
 
         /** Re-attach attempts of the tunnel bridge while the engine is healthy, before giving up (no endless 5-second loop). */
         private const val MAX_BRIDGE_RETRIES = 3
+
+        /** A health loop that slept this long before something woke it was idle (screen off): what it knew is stale. */
+        private const val WAKE_STALE_AFTER_MS = 60_000L
+        /** After a light ladder that did not heal, the next one waits at least this long (the back-off plan may say longer). */
+        private const val LIGHT_RETRY_GAP_MS = 30_000L
+        /** The network callback reports the current network once when it registers; that is not a change. */
+        private const val NETWORK_EVENT_SETTLE_MS = 5_000L
     }
 
     private sealed interface Attempt {
@@ -93,6 +100,9 @@ class AetherVpnService : VpnService() {
 
     /** The last failed start was the privacy chain (Psiphon/Tor), not the WARP tunnel: retry slowly, see [ReconnectPolicy]. */
     @Volatile private var lastFailureWasChain = false
+    /** The stability layer of this connection (failure kinds, light recovery, transport advice, counters); null between connections. */
+    @Volatile private var stability: StabilitySupervisor? = null
+    @Volatile private var stabilityStartedAt = 0L
     private lateinit var settingsStore: SettingsStore
     private lateinit var netWatcher: NetworkWatcher
     private lateinit var screen: ScreenWatcher
@@ -158,7 +168,7 @@ class AetherVpnService : VpnService() {
         userRequestedStop = false
         // A network change is announced AFTER it happened, and traffic is credited to the network of the previous sample:
         // sampling here puts the bytes before the switch on the old network.
-        netWatcher.onChanged = { sampleUsage(false); screen.poke() }
+        netWatcher.onChanged = { sampleUsage(false); screen.poke(); onNetworkEvent() }
         netWatcher.onOffline = { screen.poke() } // the health loop looks at the network at once, not at the next tick
         netWatcher.start()
         screen.start()
@@ -453,10 +463,31 @@ class AetherVpnService : VpnService() {
             var bridgeRetries = 0
             val idleTracker = IdleTracker()
             var idle = false
+            // The stability layer (update51): decides what KIND of failure this is, tries light repairs before the tunnel is
+            // declared down, paces retries, and keeps real counters. It starts no thread and no timer of its own.
+            val sup = StabilitySupervisor(
+                clock = { android.os.SystemClock.elapsedRealtime() },
+                sink = { RingLogBuffer.append(it) },
+                caps = engine.recoveryCaps()
+            )
+            stability = sup
+            stabilityStartedAt = android.os.SystemClock.elapsedRealtime()
+            DiagnosticsHub.stabilityReport = { sup.report() }
+            var stableReported = false
+            var nextLightAt = 0L
+            var holdUntil = 0L
+            var lastStalled = false
+            var verifyFailedOnce = false
             screen.drain()
             while (isActive) {
                 // Sleep; a screen-on or a network change cuts the sleep short and ends idle mode at once.
-                if (screen.sleep(PowerPolicy.cadence(isScreenOn(), idle).healthMs)) idleTracker.wake()
+                val sleepStart = android.os.SystemClock.elapsedRealtime()
+                if (screen.sleep(PowerPolicy.cadence(isScreenOn(), idle).healthMs)) {
+                    idleTracker.wake()
+                    // Woken after a long quiet spell (screen was off): what is known about the tunnel is stale, check once.
+                    if (android.os.SystemClock.elapsedRealtime() - sleepStart >= WAKE_STALE_AFTER_MS) sup.onWake()
+                }
+                sup.tick()
                 if (engine.swapping) continue // the custom link is being switched on purpose: not an outage
                 if (FxReauthGate.active()) continue // a person is answering Fastly's CAPTCHA in the core: do not restart it
                 val screenNow = isScreenOn()
@@ -506,19 +537,47 @@ class AetherVpnService : VpnService() {
                     // Alive, but no WireGuard endpoint found in several full scans in a row: the local SOCKS port
                     // (Psiphon's, with a chain) would still answer, so the probe alone cannot see this outage.
                     val stalled = engine.isRunning && engine.tunnelStalled()
-                    val ok = engine.isRunning && !stalled &&
+                    lastStalled = stalled
+                    sup.cheapProbe()
+                    val listenerOk = engine.isRunning && !stalled &&
                         SocksProbe.handshakeOk(
                             TunnelConfig.SOCKS_HOST, engine.probePort,
                             PowerPolicy.HEALTH_CONNECT_TIMEOUT_MS, PowerPolicy.HEALTH_READ_TIMEOUT_MS, engine.probeAuth
-                        ) &&
+                        )
+                    var ok = listenerOk &&
                         engine.chainStillWorks(screenNow) // custom chain only: a rare end-to-end check, screen on
                     if (!ok && engine.swapping) continue // a switch started while this probe was running
+                    // The counters are read at the cadence this loop already had (about every 30 s with the screen on, every tick
+                    // while it is off for the idle decision): the same reading feeds the half-open detector, so it costs nothing.
+                    val wantCounters = ok && cadence.logCountersEveryTicks > 0 && tick++ % cadence.logCountersEveryTicks == 1
+                    val counterRead = idleCounters ?: if (wantCounters) runCatching { tunEngine?.counters() }.getOrNull() else null
+                    if (ok && counterRead != null) {
+                        // Sending, and nothing comes back for a while (or everything is stale after a wake): ONE real end-to-end
+                        // request decides. Budgeted by the supervisor: never concurrent, never more often than once a minute
+                        // (a recovery may ask urgently).
+                        val hv = sup.onCounters(counterRead.txBytes, counterRead.rxBytes)
+                        if (hv != HalfOpenDetector.Verdict.FINE && sup.mayCheckEndToEnd(urgent = hv == HalfOpenDetector.Verdict.VERIFY_NOW)) {
+                            val good = engine.endToEndNow()
+                            sup.endToEndDone(good)
+                            if (good) verifyFailedOnce = false
+                            else if (hv == HalfOpenDetector.Verdict.HALF_OPEN || verifyFailedOnce) {
+                                // Evidence from the counters, or a second failed check: connected, but nothing goes through.
+                                RingLogBuffer.append("[vpn] connected, but no real connection goes through the tunnel (end-to-end check failed)")
+                                ok = false
+                            } else {
+                                // After a wake or a network change one failed request alone is not an outage (a probe address
+                                // can be blocked on one network); a second failed check decides.
+                                verifyFailedOnce = true
+                                RingLogBuffer.append("[vpn] verifying check failed once after a wake or network change; checking again")
+                            }
+                        }
+                    }
                     if (ok) {
                         // Packet counters from the tunnel bridge, for diagnosing "connected but no traffic":
                         // all zero => nothing enters the tunnel; tx only => nothing comes back.
-                        if (cadence.logCountersEveryTicks > 0 && tick++ % cadence.logCountersEveryTicks == 1) {
+                        if (wantCounters) {
                             sampleUsage(false) // about every 30 s with the screen on; reuses this existing counter read cadence
-                            val c = runCatching { tunEngine?.counters() }.getOrNull()
+                            val c = counterRead
                             if (c != null) {
                                 val order = if (tunEngine?.id == TunEngineId.HEV) "hev order: tx pkts, tx bytes, rx pkts, rx bytes"
                                 else "tx pkts, tx bytes, rx pkts, rx bytes; - = not counted"
@@ -553,7 +612,11 @@ class AetherVpnService : VpnService() {
                         // Healthy for a full minute: the outage is over, so the next one starts the
                         // retry schedule from the beginning instead of continuing the slow phase.
                         if (healthySince == 0L) healthySince = now
-                        else if (now - healthySince >= ReconnectPolicy.STABLE_AFTER_MS) recoveries = 0
+                        else if (now - healthySince >= ReconnectPolicy.STABLE_AFTER_MS) {
+                            recoveries = 0
+                            nextLightAt = 0L; holdUntil = 0L
+                            if (!stableReported) { stableReported = true; sup.onStable(engine.wireInUse()) } // once per stable run: failure state and transport marks reset
+                        }
                         // The engine is fine, but is the bridge to the TUN still running? hev can end on its own (or
                         // never have started: the first attach in connect() failed), and nothing else ever noticed:
                         // the app stayed on "connected" (or "error") with no traffic until the user reconnected.
@@ -578,10 +641,39 @@ class AetherVpnService : VpnService() {
                     }
                     // One failed probe is a blip (the core may be swapping tunnels); two in a row is an outage.
                     healthySince = 0L
+                    stableReported = false
                     idleTracker.wake(); idle = false // a failed probe: back to normal checking at once
                     if (++consecutiveFailures == 1) firstFailAt = android.os.SystemClock.elapsedRealtime()
                     if (consecutiveFailures < 2 && !stalled) continue // a stalled tunnel is already proven by several scans
                     if (engine.chainBroken) lastFailureWasChain = true // a dead custom link: retry on the slow chain schedule
+
+                    // Light recovery FIRST, while the tunnel is still reported as connected: the engine is alive, so a stale DNS
+                    // answer, a dead upstream session or a blip may heal without restarting anything (no bridge stop, no TUN
+                    // change, no screen flicker). Nothing here touches the Kill Switch or the routing. The ladder runs at most
+                    // once per back-off period, and never concurrently with another recovery.
+                    var holdEngine = false
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    if (engine.isRunning && !stalled && config.quickReconnect && nowMs >= nextLightAt) {
+                        val reason = engine.failureReason() ?: engine.upstreamNote()
+                        val kind = sup.classify(reason, stalled, engineAlive = true, chainFailure = lastFailureWasChain)
+                        val res = sup.runLight(
+                            kind, hopFailed = engine.chainBroken, source = RecoveryGate.Source.HEALTH,
+                            exec = { step -> engine.lightStep(sup, step) },
+                            cancelled = { !isActive || userRequestedStop || netWatcher.isOffline() }
+                        )
+                        if (res.recovered) {
+                            consecutiveFailures = 0; verifyFailedOnce = false
+                            if (wasDown) RingLogBuffer.append("[vpn] the engine answers again: re-attaching the tunnel bridge")
+                            continue // the next healthy tick (or this state) re-attaches the bridge if it was down
+                        }
+                        if (res.next == RecoveryStep.BACKOFF && listenerOk) {
+                            // A kind a restart cannot fix (certificate, remote end) with a live engine: keep it, wait on the slow schedule.
+                            val p = sup.plan(kind, recoveries + 1, isScreenOn(), kotlin.random.Random.nextDouble(-1.0, 1.0))
+                            nextLightAt = nowMs + p.delayMs
+                            holdUntil = nextLightAt
+                            holdEngine = true
+                        } else nextLightAt = nowMs + LIGHT_RETRY_GAP_MS
+                    } else if (holdUntil > nowMs && listenerOk) holdEngine = true
 
                     if (!wasDown) {
                         wasDown = true
@@ -607,7 +699,7 @@ class AetherVpnService : VpnService() {
                     }
 
                     // An engine that is alive but has not answered for a full minute is hung.
-                    if (engine.isRunning && config.quickReconnect &&
+                    if (engine.isRunning && config.quickReconnect && !holdEngine &&
                         android.os.SystemClock.elapsedRealtime() - firstFailAt >= PowerPolicy.UNRESPONSIVE_RESTART_AFTER_MS) {
                         RingLogBuffer.append("[vpn] engine unresponsive for 60s, restarting it")
                         engine.stop()
@@ -615,11 +707,16 @@ class AetherVpnService : VpnService() {
 
                     if (!engine.isRunning && config.quickReconnect) {
                         recoveries++
-                        // Increasing pauses (1, 2, 4, 8, 16, 30 s), then a slow waiting phase that goes on
-                        // for as long as it takes but never spins. A network change ends the pause at once.
-                        val pause = ReconnectPolicy.delayMs(recoveries, isScreenOn(), kotlin.random.Random.nextDouble(-1.0, 1.0), lastFailureWasChain)
-                        val waiting = ReconnectPolicy.phase(recoveries) == ReconnectPolicy.Phase.WAITING
-                        RingLogBuffer.append("[vpn] ${if (waiting) "waiting" else "retry"} #$recoveries in ${pause / 1000}s (or when the network changes)")
+                        // The kind of failure decides the pause: increasing pauses (1, 2, 4, 8, 16, 30 s) then a slow waiting phase
+                        // as before, raised for kinds a quick retry cannot fix (certificate, remote end, TLS) and during a
+                        // reconnect storm. A network change ends the pause at once and starts the schedule again.
+                        val kind = sup.classify(engine.failureReason(), lastStalled, engineAlive = false, chainFailure = lastFailureWasChain)
+                        engine.wireInUse()?.let { sup.transportFailed(it, kind) } // one count per outage, for Foxy only
+                        val plan = sup.plan(kind, recoveries, isScreenOn(), kotlin.random.Random.nextDouble(-1.0, 1.0))
+                        recoveries = plan.attempt
+                        val pause = plan.delayMs
+                        val waiting = ReconnectPolicy.phase(recoveries) == ReconnectPolicy.Phase.WAITING || plan.delayMs >= ReconnectPolicy.WAIT_SCREEN_ON_MS
+                        RingLogBuffer.append("[vpn] ${if (waiting) "waiting" else "retry"} #$recoveries in ${pause / 1000}s (${kind.label}; or when the network changes)")
                         if (waiting) {
                             AetherController.setState(ConnectionState.Error(getString(R.string.state_waiting_retry, (pause / 60_000L).coerceAtLeast(1L).toInt())))
                             updateNotification(getString(R.string.notif_waiting))
@@ -634,7 +731,9 @@ class AetherVpnService : VpnService() {
                             recoveries = 1
                         }
                         ensureActive()
+                        engine.applyTransportAdvice(sup) // a transport that kept failing is replaced for this start only; the setting is untouched
                         RingLogBuffer.append("[vpn] restarting engine (attempt $recoveries)")
+                        sup.counters.engineRestarts.incrementAndGet()
                         AetherController.setState(ConnectionState.Connecting)
                         updateNotification(getString(R.string.notif_connecting))
                         when (val r = attemptConnect(config, RECOVERY_TIMEOUT_MS + ConnectPolicy.chainAllowanceMs(config))) {
@@ -657,6 +756,18 @@ class AetherVpnService : VpnService() {
         }
     }
 
+    // ------------------------------------------------------------- stability layer (update51)
+
+    /** The phone's network changed: forget what was learned about the old one, and tell the core so it does not learn it from a timeout. */
+    private fun onNetworkEvent() {
+        val sup = stability ?: return
+        if (android.os.SystemClock.elapsedRealtime() - stabilityStartedAt < NETWORK_EVENT_SETTLE_MS) return // the callback's first report on registering
+        if (!engine.isRunning) return
+        sup.onNetworkChanged()
+        FxTransportOverride.set(null) // the detour was about the old network
+        scope.launch(Dispatchers.IO) { engine.networkChanged(true) }
+    }
+
     // --------------------------------------------------------------- teardown
 
     override fun onDestroy() {
@@ -674,6 +785,10 @@ class AetherVpnService : VpnService() {
         DiagnosticsHub.tunRunning = null
         DiagnosticsHub.tunEngineId = null
         DiagnosticsHub.udpView = null
+        DiagnosticsHub.stabilityReport = null
+        stability?.log?.flush()
+        stability = null
+        FxTransportOverride.set(null) // a detour never outlives its connection
         sampleUsage(true) // last totals of this connection, while the counters still exist
         InsightHub.clear()
         stopBridge()

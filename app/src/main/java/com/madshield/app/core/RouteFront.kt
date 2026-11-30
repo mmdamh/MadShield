@@ -171,6 +171,12 @@ class RouteFront(
         options.directResolver?.closeIdle()
     }
 
+    /** Recovery of a name-lookup problem: forget cached answers and the DoH client's connection. Starts nothing; the engine is not touched. */
+    fun resetDns() {
+        options.resolver?.clear()
+        options.directResolver?.clear()
+    }
+
     fun stop() {
         val s = server ?: return
         server = null

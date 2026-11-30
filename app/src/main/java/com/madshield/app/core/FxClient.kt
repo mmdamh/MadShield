@@ -64,6 +64,19 @@ class FxClient(private val apiPort: Int, private val tokenFile: File) {
     /** The app's button: on starts the proxy (given up by the core when Mozilla is not reached within a minute). */
     fun power(on: Boolean) { call("POST", "/api/power", json("on" to on)) }
 
+    /**
+     * Tells the core the phone's network changed ([up] false: none left). It forgets which proxy addresses failed on the
+     * old network and opens a new upstream session at once, instead of finding out from a timeout.
+     */
+    fun networkChanged(up: Boolean) { call("POST", "/api/network", json("up" to up), 8_000) }
+
+    /**
+     * Opens a new upstream session now (a new address and handshake if the old ones are the problem), without restarting
+     * the core and without saying the network changed. True when a session was replaced.
+     */
+    fun reconnectUpstream(): Boolean =
+        Regex("\"reconnected\"\\s*:\\s*true").containsMatchIn(call("POST", "/api/reconnect", "{}", 20_000))
+
     /** Wakes the proxy (it holds no session to Mozilla until used) and tests the data path. Slow on the first call. */
     fun test(): FxTestResult = FxJson.test(call("POST", "/api/test", "{}", 40_000)) ?: throw IOException("unreadable test result")
 

@@ -432,6 +432,9 @@
     <string name="udp_off_dns_note">با UDP خاموش، نام‌ها با DNS داخلی برنامه (فقط IPv4) پاسخ داده می‌شوند و از مسیر TCP می‌روند. برنامه‌هایی که UDP لازم دارند (تماس، QUIC) کار نمی‌کنند.</string>
     <string name="udp_chain_note">Psiphon و Tor فقط TCP حمل می‌کنند، پس تا وقتی یکی از آن‌ها زنجیره است UDP رد می‌شود. از زنجیرهٔ سفارشی (sing-box) با سروری که UDP را پشتیبانی کند استفاده کنید.</string>
     <string name="diag_sec_udp">UDP</string>
+    <string name="diag_sec_stability">پایداری اتصال</string>
+    <string name="diag_stability_note">شمارش رویدادهای واقعی همین اتصال (بررسی‌ها، ترمیم‌ها، راه‌اندازی مجدد). این‌ها مقدار مصرف انرژی نیستند. چیزی ذخیره یا ارسال نمی‌شود.</string>
+    <string name="diag_stability_none">اتصالی در حال اجرا نیست، پس هنوز چیزی برای نمایش وجود ندارد.</string>
     <string name="diag_udp_setting">پشتیبانی UDP</string>
     <string name="diag_udp_enabled">فعال</string>
     <string name="diag_udp_disabled">غیرفعال</string>

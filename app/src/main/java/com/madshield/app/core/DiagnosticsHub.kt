@@ -39,6 +39,9 @@ object DiagnosticsHub {
     class UdpView(val carried: Boolean?, val stats: UdpStats?)
     @Volatile var udpView: (() -> UdpView)? = null
 
+    /** What the stability layer did in this connection (real counts, last failure, stage times); null hook = no service runs. */
+    @Volatile var stabilityReport: (() -> List<String>)? = null
+
     fun recordExit(reason: String, tail: List<String>) {
         _lastExit.value = LastExit(
             System.currentTimeMillis(),

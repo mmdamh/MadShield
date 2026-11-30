@@ -64,7 +64,7 @@ class FxCoreProcess(private val context: Context) {
         val creds = FxCredentials.generate(SecureRandom())
         val helloSplit = FxTricks.helloSplit(context)
         val sessions = FxTricks.sessions(context)
-        val transport = FxTricks.transport(context)
+        val transport = FxTransportOverride.effective(FxTricks.transport(context))
         val relay = FxTricks.relay(context)
         val env = FxEnvironment.build(socksPort, apiPort, creds, dns, context.cacheDir.absolutePath, systemDns, helloSplit, sessions, transport, relay)
 
@@ -275,6 +275,25 @@ object FxSession {
     fun stopForConnection() = release()
 
     val ownsCore: Boolean get() = synchronized(lock) { own != null }
+}
+
+/**
+ * A temporary detour from the user's transport, chosen by the stability layer after the chosen one kept failing. It lives
+ * in memory only: the saved setting is never rewritten, the detour ends with the app process, and the supervisor clears it
+ * when the way back opens (or the network changes). Applied when the core starts, so it costs no extra restart.
+ */
+object FxTransportOverride {
+    @Volatile private var value: FxTransport? = null
+
+    fun set(t: FxTransport?) { value = t }
+    fun current(): FxTransport? = value
+
+    /** [chosen] is the user's saved transport; the detour wins only while it is set, and it is logged when it differs. */
+    fun effective(chosen: FxTransport): FxTransport {
+        val o = value ?: return chosen
+        if (o != chosen) RingLogBuffer.append("[stability] transport ${o.stored} for this run (your setting ${chosen.stored} is unchanged)")
+        return o
+    }
 }
 
 /** The choice of [FxHelloSplit], kept in a small private preferences file: the Foxy page and every connection read it. */

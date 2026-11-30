@@ -434,6 +434,9 @@
     <string name="udp_off_dns_note">With UDP off, names are answered by the app\'s own DNS (IPv4 only) and travel over TCP. Apps that need UDP (calls, QUIC) will not work.</string>
     <string name="udp_chain_note">Psiphon and Tor carry TCP only, so UDP is refused while one of them is the chain. Use a custom (sing-box) chain whose server supports UDP.</string>
     <string name="diag_sec_udp">UDP</string>
+    <string name="diag_sec_stability">Connection stability</string>
+    <string name="diag_stability_note">Counts of real events in this connection only (checks run, recoveries, restarts). They are not energy figures. Nothing here is saved or sent.</string>
+    <string name="diag_stability_none">No connection is running, so there is nothing to show yet.</string>
     <string name="diag_udp_setting">UDP Support</string>
     <string name="diag_udp_enabled">Enabled</string>
     <string name="diag_udp_disabled">Disabled</string>
