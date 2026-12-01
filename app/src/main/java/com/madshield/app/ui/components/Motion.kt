@@ -1,6 +1,7 @@
 package com.madshield.app.ui.components
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
@@ -11,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -51,6 +53,11 @@ object Motion {
     val conceal: ExitTransition =
         fadeOut(tween(EXIT_MS - 50, easing = Accelerate)) +
             shrinkVertically(tween(EXIT_MS, easing = Accelerate), shrinkTowards = Alignment.Top)
+
+    /** A line of text or a small panel replaced by another in place: the old one leaves fast, the new one settles in. */
+    val crossfade: ContentTransform =
+        fadeIn(tween(ENTER_MS - 80, delayMillis = 90, easing = Decelerate)) togetherWith
+            fadeOut(tween(90, easing = Accelerate))
 }
 
 /**

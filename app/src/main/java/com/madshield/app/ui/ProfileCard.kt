@@ -1,14 +1,6 @@
 package com.madshield.app.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -28,15 +20,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.madshield.app.R
@@ -46,18 +33,23 @@ import com.madshield.app.core.EngineConfig
 import com.madshield.app.core.PrivacyChain
 import com.madshield.app.core.Protocol
 import com.madshield.app.ui.components.CookieBadge
+import com.madshield.app.ui.components.DockOption
+import com.madshield.app.ui.components.ExitDock
+import com.madshield.app.ui.components.RouteCard
+import com.madshield.app.ui.components.RouteDivider
+import com.madshield.app.ui.components.RouteTokens
+import com.madshield.app.ui.components.followLayout
 import com.madshield.app.ui.components.InfoHint
 import com.madshield.app.ui.components.Motion
-import com.madshield.app.ui.components.SectionCard
 import java.util.Locale
 
 /**
  * The exit profile (DNS tab): Direct (the WARP exit itself), Psiphon (with a country), Tor, or your own link(s).
  *
- * update17 look: one slim selector with a single word per choice (the old tiles cut their sub-lines to "WARP ...",
- * "Slow, p..."), and ONE panel under it that shows only the chosen profile: a cookie badge with what you are using
- * right now, and the one action that profile has (change country / pick a link). The long explanations moved behind
- * an "i". The Psiphon country list is a searchable sheet instead of 27 chips on the page.
+ * Look (Route tab redesign): an icon dock with one word per choice, and ONE panel under it that shows only the chosen
+ * profile: a cookie badge with what you are using right now, and the one action that profile has (change country /
+ * pick a link). The long explanations sit behind an "i". The Psiphon country list is a searchable sheet.
+ * The section label above the card is drawn by the Route tab.
  *
  * The behaviour is exactly as before: the choice is the same setting (privacyChain / psiphonRegion) and is read
  * when a connection starts. Psiphon, Tor and Link carry TCP only and need a fixed WARP protocol, so picking one
@@ -78,65 +70,73 @@ fun ProfileCard(
         cfg.copy(privacyChain = chain, protocol = if (needsFixedProtocol) Protocol.MASQUE_H2 else cfg.protocol)
     }
 
-    SectionCard(stringResource(R.string.sec_profile)) {
-        ProfileSegments(selected) { select(it) }
-        Spacer(Modifier.height(14.dp))
-        AnimatedContent(
-            targetState = selected,
-            transitionSpec = {
-                fadeIn(tween(Motion.ENTER_MS - 80, delayMillis = 90, easing = Motion.Decelerate)) togetherWith
-                    fadeOut(tween(90, easing = Motion.Accelerate))
-            },
-            label = "profile-body"
-        ) { chain ->
-            Column(Modifier.fillMaxWidth()) {
-                when (chain) {
-                    PrivacyChain.NONE -> {
-                        ExitRow(
-                            icon = { Icon(Icons.Rounded.Speed, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) },
-                            title = stringResource(R.string.profile_direct),
-                            subtitle = stringResource(R.string.profile_direct_line)
-                        )
-                        InfoHint(stringResource(R.string.chain_help))
-                    }
-                    PrivacyChain.PSIPHON -> {
-                        val region = Chain.normalizeRegion(config.psiphonRegion)
-                        ExitRow(
-                            icon = {
-                                if (region != null) Text(flagOf(region), fontSize = 26.sp)
-                                else Icon(Icons.Rounded.Language, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                            },
-                            title = region?.let { countryName(it) } ?: stringResource(R.string.region_auto),
-                            subtitle = stringResource(R.string.profile_psiphon_line),
-                            trailing = {
-                                FilledTonalButton(onClick = { picker = true }) { Text(stringResource(R.string.region_change)) }
-                            }
-                        )
-                        InfoHint(stringResource(R.string.chain_psiphon_help))
-                    }
-                    PrivacyChain.TOR -> {
-                        ExitRow(
-                            icon = { Icon(Icons.Rounded.Security, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) },
-                            title = stringResource(R.string.profile_tor),
-                            subtitle = stringResource(R.string.profile_tor_line)
-                        )
-                        InfoHint(stringResource(R.string.chain_tor_help))
-                    }
-                    PrivacyChain.SINGBOX -> {
-                        CustomLinkEditor()
-                        InfoHint(stringResource(R.string.chain_singbox_help))
+    val dock = listOf(
+        DockOption(PrivacyChain.NONE, stringResource(R.string.profile_direct), Icons.Rounded.Speed),
+        DockOption(PrivacyChain.PSIPHON, stringResource(R.string.profile_psiphon), Icons.Rounded.Language),
+        DockOption(PrivacyChain.TOR, stringResource(R.string.profile_tor), Icons.Rounded.Security),
+        DockOption(PrivacyChain.SINGBOX, stringResource(R.string.profile_custom), Icons.Rounded.Link)
+    )
+    RouteCard {
+        ExitDock(dock, selected, Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) { select(it) }
+        RouteDivider()
+        Column(Modifier.fillMaxWidth().padding(horizontal = RouteTokens.Inset, vertical = 16.dp)) {
+            AnimatedContent(targetState = selected, transitionSpec = { Motion.crossfade }, label = "profile-body") { chain ->
+                Column(Modifier.fillMaxWidth()) {
+                    when (chain) {
+                        PrivacyChain.NONE -> {
+                            ExitRow(
+                                icon = { Icon(Icons.Rounded.Speed, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) },
+                                title = stringResource(R.string.profile_direct),
+                                subtitle = stringResource(R.string.profile_direct_line)
+                            )
+                            InfoHint(stringResource(R.string.chain_help))
+                        }
+                        PrivacyChain.PSIPHON -> {
+                            val region = Chain.normalizeRegion(config.psiphonRegion)
+                            ExitRow(
+                                icon = {
+                                    if (region != null) Text(flagOf(region), fontSize = 22.sp)
+                                    else Icon(Icons.Rounded.Language, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                },
+                                title = region?.let { countryName(it) } ?: stringResource(R.string.region_auto),
+                                subtitle = stringResource(R.string.profile_psiphon_line),
+                                trailing = {
+                                    FilledTonalButton(onClick = { picker = true }) { Text(stringResource(R.string.region_change)) }
+                                }
+                            )
+                            InfoHint(stringResource(R.string.chain_psiphon_help))
+                        }
+                        PrivacyChain.TOR -> {
+                            ExitRow(
+                                icon = { Icon(Icons.Rounded.Security, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) },
+                                title = stringResource(R.string.profile_tor),
+                                subtitle = stringResource(R.string.profile_tor_line)
+                            )
+                            InfoHint(stringResource(R.string.chain_tor_help))
+                        }
+                        PrivacyChain.SINGBOX -> {
+                            CustomLinkEditor()
+                            InfoHint(stringResource(R.string.chain_singbox_help))
+                        }
                     }
                 }
             }
-        }
-        if (selected != PrivacyChain.NONE) InfoHint(stringResource(R.string.profile_protocol_note))
-        if (state !is ConnectionState.Idle) {
-            Text(
-                stringResource(R.string.profile_apply_next),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            if (selected != PrivacyChain.NONE) {
+                Text(
+                    stringResource(R.string.profile_protocol_note),
+                    style = MaterialTheme.typography.bodySmall.followLayout(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+            if (state !is ConnectionState.Idle) {
+                Text(
+                    stringResource(R.string.profile_apply_next),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
         }
     }
 
@@ -152,66 +152,6 @@ fun ProfileCard(
                     picker = false
                 }
             )
-        }
-    }
-}
-
-/**
- * The four choices as one pill-shaped selector: icon over a one-word label, so nothing is ever cut off.
- * One highlight pill slides under the choices (a spring) instead of each choice switching its own background, so
- * the eye follows a single moving object. The pill is drawn behind the row and its position is read only while
- * drawing: moving it never recomposes. In a right-to-left layout the row reverses, and the pill with it.
- */
-@Composable
-private fun ProfileSegments(selected: PrivacyChain, onSelect: (PrivacyChain) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val choices: List<Triple<PrivacyChain, ImageVector, Int>> = listOf(
-        Triple(PrivacyChain.NONE, Icons.Rounded.Speed, R.string.profile_direct),
-        Triple(PrivacyChain.PSIPHON, Icons.Rounded.Language, R.string.profile_psiphon),
-        Triple(PrivacyChain.TOR, Icons.Rounded.Security, R.string.profile_tor),
-        Triple(PrivacyChain.SINGBOX, Icons.Rounded.Link, R.string.profile_custom)
-    )
-    val index = animateFloatAsState(
-        choices.indexOfFirst { it.first == selected }.coerceAtLeast(0).toFloat(),
-        spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "seg-index"
-    )
-    val gap = 4.dp
-    val pill = cs.primary
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .background(cs.surfaceContainerHigh)
-            .padding(gap)
-            .drawBehind {
-                val n = choices.size
-                val gapPx = gap.toPx()
-                val w = (size.width - gapPx * (n - 1)) / n
-                var x = index.value * (w + gapPx)
-                if (layoutDirection == LayoutDirection.Rtl) x = size.width - w - x
-                drawRoundRect(
-                    pill, topLeft = Offset(x, 0f), size = Size(w, size.height),
-                    cornerRadius = CornerRadius(22.dp.toPx())
-                )
-            },
-        horizontalArrangement = Arrangement.spacedBy(gap)
-    ) {
-        choices.forEach { (chain, icon, label) ->
-            val on = chain == selected
-            val fg by animateColorAsState(if (on) cs.onPrimary else cs.onSurfaceVariant, label = "seg-fg")
-            Surface(
-                onClick = { onSelect(chain) },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(22.dp),
-                color = Color.Transparent,
-                contentColor = fg
-            ) {
-                Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(icon, null, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.height(4.dp))
-                    Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
-            }
         }
     }
 }

@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.dp
 class SegmentOption<T>(val value: T, val label: String, val icon: ImageVector? = null)
 
 /**
- * A full-width selector with ONE highlight that slides under the choices (a spring), the same way the exit-profile
- * selector on the Route tab does. The highlight is drawn behind the row and its position is read only while drawing,
+ * A full-width selector with ONE highlight that slides under the choices (a spring). The Route tab has its own,
+ * slimmer variants (RouteKit.kt); this one is used by the Connections tab. The highlight is drawn behind the row and its position is read only while drawing,
  * so moving it never recomposes; in a right-to-left layout the row reverses and so does the highlight. With
  * [enabled] false the control is dimmed and ignores taps (used while a connection exists and the choice is locked).
  */

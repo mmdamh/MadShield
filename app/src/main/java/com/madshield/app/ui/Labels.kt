@@ -20,15 +20,29 @@ fun protocolShort(p: Protocol): String = stringResource(
     }
 )
 
+/** The transport in two or three characters ("TCP", "QUIC · UDP") for the protocol list on the Route tab. */
 @Composable
-fun protocolLong(p: Protocol): String = stringResource(
+fun protocolTag(p: Protocol): String = stringResource(
     when (p) {
-        Protocol.SMART -> R.string.proto_smart_long
-        Protocol.MASQUE_H3 -> R.string.proto_h3_long
-        Protocol.MASQUE_H2 -> R.string.proto_h2_long
-        Protocol.WIREGUARD -> R.string.proto_wg_long
-        Protocol.GOOL -> R.string.proto_gool_long
-        Protocol.GOOL_CLASSIC -> R.string.proto_gool_classic_long
+        Protocol.SMART -> R.string.proto_tag_auto
+        Protocol.MASQUE_H3 -> R.string.proto_tag_h3
+        Protocol.MASQUE_H2 -> R.string.proto_tag_h2
+        Protocol.WIREGUARD -> R.string.proto_tag_wg
+        Protocol.GOOL -> R.string.proto_tag_gool
+        Protocol.GOOL_CLASSIC -> R.string.proto_tag_gool_classic
+    }
+)
+
+/** One sentence on what the protocol is for, shown under the list for the chosen one. */
+@Composable
+fun protocolNote(p: Protocol): String = stringResource(
+    when (p) {
+        Protocol.SMART -> R.string.proto_smart_note
+        Protocol.MASQUE_H3 -> R.string.proto_h3_note
+        Protocol.MASQUE_H2 -> R.string.proto_h2_note
+        Protocol.WIREGUARD -> R.string.proto_wg_note
+        Protocol.GOOL -> R.string.proto_gool_note
+        Protocol.GOOL_CLASSIC -> R.string.proto_gool_classic_note
     }
 )
 
