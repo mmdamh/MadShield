@@ -34,7 +34,6 @@ import com.madshield.app.core.AetherController
 import com.madshield.app.core.EngineConfig
 import com.madshield.app.core.IdentityReset
 import com.madshield.app.core.LiveUpdate
-import com.madshield.app.core.Perms
 import com.madshield.app.core.PrivacyChain
 import com.madshield.app.ui.components.MadButton
 import com.madshield.app.ui.components.MadButtonKind
