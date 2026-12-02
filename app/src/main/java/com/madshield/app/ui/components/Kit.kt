@@ -390,7 +390,9 @@ fun MadRow(
             Spacer(Modifier.width(12.dp))
             Text(
                 value, style = MaterialTheme.typography.bodyMedium, color = c.inkSub,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = 210.dp)
+                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
+                // Shares the row with the title: a long value can take at most its half, so the title never gets squeezed to a letter a line.
+                modifier = Modifier.weight(1f, fill = false).widthIn(max = 210.dp)
             )
         }
         if (trailing != null) {

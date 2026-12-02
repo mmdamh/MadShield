@@ -171,7 +171,7 @@ object PaletteScheme {
             ok = ok, warn = warn, danger = bad,
             rimTop = if (dark) Color.White.copy(alpha = 0.22f) else Color.White,
             rimBottom = if (dark) Color.Black.copy(alpha = 0.55f) else hslColor(h, 0.4f, 0.15f).copy(alpha = 0.16f),
-            glass = (if (dark) n(0.14f, 0.2f) else Color.White).copy(alpha = 0.94f),
+            glass = (if (dark) n(0.14f, 0.2f) else Color.White).copy(alpha = 1f),
             dark = dark
         )
         val errBg = if (dark) Color(0xFF3A1412) else Color(0xFFFFE3E0)

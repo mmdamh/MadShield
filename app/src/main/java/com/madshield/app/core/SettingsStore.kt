@@ -55,6 +55,8 @@ class SettingsStore(private val context: Context) {
         val ECH_DNS = stringPreferencesKey("ech_dns")
         val MASQUE_H2 = booleanPreferencesKey("masque_http2_v2") // v2: older builds stored an unset "false" here, which would hide the new HTTP/2 default
         val MTU = intPreferencesKey("mtu")
+        val MTU_AUTO = booleanPreferencesKey("mtu_auto")
+        val MTU_FOXY = intPreferencesKey("mtu_foxy")
         val QUICK_RECONNECT = booleanPreferencesKey("quick_reconnect")
         val CHAIN = stringPreferencesKey("privacy_chain")
         val PSIPHON_REGION = stringPreferencesKey("psiphon_region")
@@ -113,11 +115,11 @@ class SettingsStore(private val context: Context) {
     ).associateBy { it.name }
     private val backupBoolKeys = listOf(
         Keys.KILL_SWITCH, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
-        Keys.LIVE_UPDATE, Keys.POWER_SAVER, Keys.UDP_ENABLED, Keys.DOH_ON, Keys.DOH_VIA_TOR, Keys.DOH_SERVE_STALE,
+        Keys.LIVE_UPDATE, Keys.POWER_SAVER, Keys.UDP_ENABLED, Keys.MTU_AUTO, Keys.DOH_ON, Keys.DOH_VIA_TOR, Keys.DOH_SERVE_STALE,
         Keys.DOH_FOR_DIRECT, Keys.AMOLED, Keys.STORAGE_AUTO, Keys.STORAGE_KEEP_ENGINE, Keys.UI_TAB_LABELS, Keys.UI_HOME_GLOW
     ).associateBy { it.name }
     private val backupIntKeys = listOf(
-        Keys.MTU, Keys.CUSTOM_COLOR, Keys.STORAGE_DAYS, Keys.UI_DESIGN, Keys.UI_CORNER, Keys.UI_TEXT_SCALE
+        Keys.MTU, Keys.MTU_FOXY, Keys.CUSTOM_COLOR, Keys.STORAGE_DAYS, Keys.UI_DESIGN, Keys.UI_CORNER, Keys.UI_TEXT_SCALE
     ).associateBy { it.name }
     private val backupSetKeys = listOf(Keys.DNS, Keys.DIRECT_RULES, Keys.BLOCK_RULES, Keys.SELECTED_PACKAGES).associateBy { it.name }
 
@@ -187,6 +189,8 @@ class SettingsStore(private val context: Context) {
             echDns = p[Keys.ECH_DNS]?.takeIf { it.isNotBlank() },
             masqueHttp2 = p[Keys.MASQUE_H2] ?: true,
             mtu = (p[Keys.MTU] ?: CoreChoices.DEFAULT_MTU).coerceIn(CoreChoices.MIN_MTU, CoreChoices.MAX_MTU),
+            mtuAuto = p[Keys.MTU_AUTO] ?: true,
+            foxyMtu = (p[Keys.MTU_FOXY] ?: CoreChoices.FOXY_DEFAULT_MTU).coerceIn(CoreChoices.MIN_MTU, CoreChoices.FOXY_MAX_MTU),
             quickReconnect = p[Keys.QUICK_RECONNECT] ?: true,
             privacyChain = PrivacyChain.fromStored(p[Keys.CHAIN]),
             psiphonRegion = Chain.normalizeRegion(p[Keys.PSIPHON_REGION]),
@@ -308,6 +312,8 @@ class SettingsStore(private val context: Context) {
             if (current.echDns.isNullOrBlank()) p.remove(Keys.ECH_DNS) else p[Keys.ECH_DNS] = current.echDns
             p[Keys.MASQUE_H2] = current.masqueHttp2
             p[Keys.MTU] = current.mtu.coerceIn(CoreChoices.MIN_MTU, CoreChoices.MAX_MTU)
+            p[Keys.MTU_AUTO] = current.mtuAuto
+            p[Keys.MTU_FOXY] = current.foxyMtu.coerceIn(CoreChoices.MIN_MTU, CoreChoices.FOXY_MAX_MTU)
             p[Keys.QUICK_RECONNECT] = current.quickReconnect
             p[Keys.CHAIN] = current.privacyChain.name
             p[Keys.PERF] = CoreChoices.perfOrDefault(current.perfProfile)

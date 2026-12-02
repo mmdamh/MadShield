@@ -47,6 +47,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.madshield.app.R
+import com.madshield.app.ui.components.groupedItem
+import com.madshield.app.ui.components.MadSearchField
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
 import com.madshield.app.core.AetherController
 import com.madshield.app.core.ConnectionState
 import com.madshield.app.core.LinkAdd
@@ -108,6 +113,7 @@ fun CustomLinkEditor() {
     var storeFailed by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
     var actions by remember { mutableStateOf<LinkProfile?>(null) }
     var renaming by remember { mutableStateOf<LinkProfile?>(null) }
     var deleting by remember { mutableStateOf<LinkProfile?>(null) }
@@ -165,7 +171,7 @@ fun CustomLinkEditor() {
             Spacer(Modifier.height(72.dp))
         } else if (book.profiles.isEmpty()) {
             MadRow(stringResource(R.string.link_title), subtitle = stringResource(R.string.link_empty), icon = Icons.Rounded.Link)
-        } else {
+        } else if (book.profiles.size <= INLINE_MAX) {
             book.profiles.forEachIndexed { i, p ->
                 if (i > 0) MadDivider()
                 LinkRow(
@@ -175,6 +181,16 @@ fun CustomLinkEditor() {
                     onMore = { actions = p }
                 )
             }
+        } else {
+            // Many links: the card stays short. The link in use, and one row that opens the whole list.
+            book.active?.let { a ->
+                LinkRow(profile = a, active = true, onUse = {}, onMore = { actions = a })
+                MadDivider()
+            }
+            MadRow(
+                stringResource(R.string.link_all), value = book.profiles.size.toString(),
+                icon = Icons.Rounded.Link, onClick = { showAll = true }
+            )
         }
 
         if (loaded) {
@@ -233,6 +249,16 @@ fun CustomLinkEditor() {
         }
     }
 
+    if (showAll) {
+        MadSheet(onDismiss = { showAll = false }, title = stringResource(R.string.link_all), fullHeight = true) {
+            AllLinksList(
+                book = book,
+                onUse = { p -> showAll = false; commit(switchLive = true) { LinkProfiles.activate(it, p.id) } },
+                onMore = { p -> actions = p }
+            )
+        }
+    }
+
     if (adding) {
         MadSheet(onDismiss = { adding = false }, title = stringResource(R.string.link_add), fullHeight = true) {
             AddLinkSheet(
@@ -279,6 +305,38 @@ fun CustomLinkEditor() {
             onConfirm = { commit { LinkProfiles.remove(it, target.id) }; deleting = null },
             dismissText = stringResource(R.string.action_cancel)
         )
+    }
+}
+
+/** Up to this many saved links are listed in the card itself; more than this and the card shows only the one in use. */
+private const val INLINE_MAX = 3
+
+/** Every saved link in one searchable list (name or the credential-free summary). A tap uses the link and closes the list. */
+@Composable
+private fun AllLinksList(book: LinkProfileBook, onUse: (LinkProfile) -> Unit, onMore: (LinkProfile) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val shown = remember(book, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) book.profiles else book.profiles.filter { p ->
+            val summary = (ProxyLink.parse(p.link) as? LinkParse.Ok)?.summary.orEmpty()
+            p.name.lowercase().contains(q) || summary.lowercase().contains(q)
+        }
+    }
+    Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 16.dp)) {
+        MadSearchField(query, { query = it }, stringResource(R.string.link_search))
+        Spacer(Modifier.height(10.dp))
+        if (shown.isEmpty()) {
+            Text(stringResource(R.string.link_no_match), style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.inkSub, modifier = Modifier.padding(8.dp))
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            itemsIndexed(shown, key = { _, p -> p.id }) { i, p ->
+                Column(Modifier.groupedItem(i, shown.size)) {
+                    if (i > 0) MadDivider()
+                    LinkRow(profile = p, active = p.id == book.activeId, onUse = { onUse(p) }, onMore = { onMore(p) })
+                }
+            }
+            item(key = "end") { Spacer(Modifier.navigationBarsPadding().height(24.dp)) }
+        }
     }
 }
 

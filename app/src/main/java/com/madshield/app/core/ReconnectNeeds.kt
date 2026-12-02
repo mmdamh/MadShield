@@ -54,7 +54,7 @@ fun EngineConfig.restartKey(): RestartKey {
         scanMode = if (foxy) "" else scanMode, ipMode = ipMode,
         noizeProfile = if (foxy) "" else noizeProfile,
         fragment = !foxy && fragment, ech = !foxy && ech, echDns = if (foxy) null else echDns,
-        masqueHttp2 = !foxy && masqueHttp2, mtu = mtu, quickReconnect = !foxy && quickReconnect,
+        masqueHttp2 = !foxy && masqueHttp2, mtu = effectiveMtu, quickReconnect = !foxy && quickReconnect,
         exitLoc = if (foxy) null else exitLoc,
         dnsResolvers = if (foxy) emptyList() else dnsResolvers,
         directRules = directRules, blockRules = blockRules,

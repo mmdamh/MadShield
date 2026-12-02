@@ -92,6 +92,14 @@ object CoreChoices {
     const val DEFAULT_MTU = 1280
     const val MAX_MTU = 1420
 
+    /**
+     * Foxy carries only TCP (one TLS stream per connection), and hev ends every TCP flow inside the phone, so the tunnel's
+     * MTU never reaches the wire there: a full-size 1500 is safe and means fewer packets. The WARP engines keep the
+     * conservative value above because their packets do travel inside the encrypted tunnel.
+     */
+    const val FOXY_DEFAULT_MTU = 1500
+    const val FOXY_MAX_MTU = 1500
+
     fun scanOrDefault(v: String?) = v?.takeIf { it in SCAN_MODES } ?: DEFAULT_SCAN
     fun ipOrDefault(v: String?) = v?.takeIf { it in IP_MODES } ?: DEFAULT_IP
     fun noizeOrDefault(v: String?) = v?.takeIf { it in NOIZE_PROFILES } ?: DEFAULT_NOIZE
@@ -126,6 +134,11 @@ data class EngineConfig(
     // Tunnel MTU (VpnService + hev + the MASQUE outer budget). 1280 is the
     // conservative value that survives Iranian mobile networks; see TunnelConfig.
     val mtu: Int = CoreChoices.DEFAULT_MTU,
+
+    // "Smart MTU": each engine gets the size that suits it. The WARP engines use [mtu] (and the per-protocol cap below),
+    // Foxy uses [foxyMtu]. Off = [mtu] for every engine, as before.
+    val mtuAuto: Boolean = true,
+    val foxyMtu: Int = CoreChoices.FOXY_DEFAULT_MTU,
 
     // Let the core replace a dead tunnel by itself (AETHER_QUICK_RECONNECT).
     val quickReconnect: Boolean = true,
@@ -256,6 +269,7 @@ data class EngineConfig(
      */
     val effectiveMtu: Int
         get() {
+            if (mtuAuto && engineKind == EngineKind.FIREFOX) return foxyMtu.coerceIn(CoreChoices.MIN_MTU, CoreChoices.FOXY_MAX_MTU)
             val cap = when (protocol) {
                 Protocol.GOOL, Protocol.GOOL_CLASSIC -> 1360
                 Protocol.WIREGUARD -> 1420

@@ -108,7 +108,8 @@ fun MadSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifi
             Modifier
                 .offset {
                     val travel = 52.dp.toPx() - 4.dp.toPx() - thumbW.value.toPx()
-                    IntOffset(((2.dp.toPx() + travel * frac.value) * (if (rtl) -1 else 1)).roundToInt(), 0)
+                    // Modifier.offset already mirrors in right-to-left layouts, so no extra flip here.
+                    IntOffset((2.dp.toPx() + travel * frac.value).roundToInt(), 0)
                 }
                 .size(thumbW.value, 28.dp)
                 .shadow(2.dp, CircleShape)
@@ -186,7 +187,7 @@ fun <T> MadSegments(
             Box(
                 Modifier
                     .width(segW).fillMaxHeight()
-                    .offset { IntOffset((segW.toPx() * pos.value * (if (rtl) -1 else 1)).roundToInt(), 0) }
+                    .offset { IntOffset((segW.toPx() * pos.value).roundToInt(), 0) }
                     .shadow(1.dp, thumbShape)
                     .clip(thumbShape).background(thumbColor)
             )

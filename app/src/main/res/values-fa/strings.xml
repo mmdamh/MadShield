@@ -820,4 +820,12 @@
     <string name="ui_reset_title">ظاهر بازنشانی شود؟</string>
     <string name="ui_reset_msg">رنگ‌ها، شکل‌ها، نوشته و چیدمان به ظاهر پیش‌فرض برمی‌گردند. تنظیمات اتصال شما تغییری نمی‌کند.</string>
     <string name="ui_reset_confirm">بازنشانی</string>
+    <string name="mtu_smart">MTU هوشمند</string>
+    <string name="mtu_smart_help">هر موتور اندازهٔ مناسب خودش را می‌گیرد: WARP و لینک‌ها مقدار امن، Foxy مقدار بزرگ.</string>
+    <string name="mtu_warp">WARP و لینک‌ها: %1$d</string>
+    <string name="mtu_foxy">Foxy: %1$d</string>
+    <string name="mtu_smart_note">Foxy فقط TCP می‌فرستد و هر اتصال داخل خود گوشی تمام می‌شود، پس MTU بزرگ روی شبکه نمی‌رود و فقط تعداد بسته‌ها کم می‌شود. بسته‌های WARP روی شبکه می‌روند، پس آن را پایین نگه دارید (۱۲۸۰ امن‌ترین است). مخصوص حالت VPN است.</string>
+    <string name="link_all">همهٔ لینک‌ها</string>
+    <string name="link_search">جست‌وجوی لینک</string>
+    <string name="link_no_match">لینکی پیدا نشد.</string>
 </resources>

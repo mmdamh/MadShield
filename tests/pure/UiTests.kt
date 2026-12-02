@@ -45,4 +45,16 @@ fun uiOptionTests() {
     check("ui: every appearance key belongs to the Appearance part of a backup",
         Regex("""val UI_\w+ = \w+PreferencesKey\("([a-z0-9_]+)"\)""").findAll(store).map { it.groupValues[1] }.toList()
             .let { it.size == uiKeys.size && it.all { k -> BackupKeys.partOf(k) == BackupPart.APPEARANCE } })
+
+    // Smart MTU: Foxy (TCP only, ended inside the phone) may use a full-size MTU; the WARP engines keep their own value and caps.
+    val fx = EngineConfig(engineKind = EngineKind.FIREFOX, mtu = 1280, foxyMtu = 1500)
+    val wp = EngineConfig(engineKind = EngineKind.WARP, protocol = Protocol.GOOL, mtu = 1280, foxyMtu = 1500)
+    check("mtu: smart on, Foxy uses its own size", fx.effectiveMtu == 1500)
+    check("mtu: smart on, WARP keeps its own size", wp.effectiveMtu == 1280)
+    check("mtu: smart off, one value for every engine", fx.copy(mtuAuto = false).effectiveMtu == 1280)
+    check("mtu: Foxy size is clamped to 1280..1500", fx.copy(foxyMtu = 9000).effectiveMtu == 1500 && fx.copy(foxyMtu = 100).effectiveMtu == 1280)
+    check("mtu: the WARP protocol cap still applies", wp.copy(mtu = 1420).effectiveMtu == 1360)
+    check("mtu: changing the WARP size does not ask Foxy to reconnect", fx.restartKey() == fx.copy(mtu = 1400).restartKey())
+    check("mtu: changing the Foxy size asks Foxy to reconnect", fx.restartKey() != fx.copy(foxyMtu = 1400).restartKey())
+    check("mtu: both new keys are part of the backup", lists.contains("Keys.MTU_AUTO") && lists.contains("Keys.MTU_FOXY"))
 }

@@ -1,5 +1,7 @@
 package com.madshield.app.ui
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Tune
@@ -18,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.madshield.app.R
 import com.madshield.app.core.CoreChoices
 import com.madshield.app.core.EngineConfig
+import com.madshield.app.core.EngineKind
 import com.madshield.app.core.MasqueSni
 import com.madshield.app.core.TlsPreset
 import com.madshield.app.core.TunEngineId
@@ -113,29 +116,41 @@ private fun EngineGroup(config: EngineConfig, onUpdate: ((EngineConfig) -> Engin
         MadDivider()
         SwitchWithHelp(stringResource(R.string.sw_quick), stringResource(R.string.sw_quick_sub), config.quickReconnect, { v -> onUpdate { it.copy(quickReconnect = v) } })
         MadDivider()
+        SwitchWithHelp(stringResource(R.string.mtu_smart), stringResource(R.string.mtu_smart_help), config.mtuAuto, { v -> onUpdate { it.copy(mtuAuto = v) } })
+        MadDivider()
         MadPad {
-            // The value is local while dragging and saved once on release: no storage write per step.
-            var mtu by remember(config.mtu) { mutableFloatStateOf(config.mtu.toFloat()) }
-            Text(
-                stringResource(R.string.lbl_mtu, mtu.roundToInt()),
-                style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink,
-                modifier = Modifier.padding(bottom = 4.dp)
-            )
-            MadSlider(
-                value = mtu, onChange = { mtu = it },
-                range = CoreChoices.MIN_MTU.toFloat()..CoreChoices.MAX_MTU.toFloat(),
-                steps = (CoreChoices.MAX_MTU - CoreChoices.MIN_MTU) / 10 - 1,
-                onFinished = {
-                    val snapped = ((mtu / 10f).roundToInt() * 10).coerceIn(CoreChoices.MIN_MTU, CoreChoices.MAX_MTU)
-                    onUpdate { it.copy(mtu = snapped) }
-                }
-            )
-            if (config.effectiveMtu != config.mtu) {
+            if (config.mtuAuto) {
+                MtuSlider(R.string.mtu_warp, config.mtu, CoreChoices.MAX_MTU) { v -> onUpdate { it.copy(mtu = v) } }
+                Spacer(Modifier.height(8.dp))
+                MtuSlider(R.string.mtu_foxy, config.foxyMtu, CoreChoices.FOXY_MAX_MTU) { v -> onUpdate { it.copy(foxyMtu = v) } }
+            } else {
+                MtuSlider(R.string.lbl_mtu, config.mtu, CoreChoices.MAX_MTU) { v -> onUpdate { it.copy(mtu = v) } }
+            }
+            // What is really used by the engine that is selected now (a protocol can carry less than the slider says).
+            val shown = if (config.mtuAuto && config.engineKind == EngineKind.FIREFOX) config.foxyMtu else config.mtu
+            if (config.effectiveMtu != shown) {
                 MadNotice(stringResource(R.string.mtu_capped, config.effectiveMtu), Modifier.padding(top = 8.dp), tone = MadTone.Warn)
             }
-            MadMore(stringResource(R.string.mtu_help), Modifier.padding(top = 4.dp))
+            MadMore(stringResource(if (config.mtuAuto) R.string.mtu_smart_note else R.string.mtu_help), Modifier.padding(top = 4.dp))
         }
     }
+}
+
+/** One MTU slider. The value is local while dragging and saved once on release: no storage write per step. */
+@Composable
+private fun MtuSlider(label: Int, stored: Int, max: Int, onSave: (Int) -> Unit) {
+    var v by remember(stored) { mutableFloatStateOf(stored.toFloat()) }
+    Text(
+        stringResource(label, v.roundToInt()),
+        style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink,
+        modifier = Modifier.padding(bottom = 4.dp)
+    )
+    MadSlider(
+        value = v, onChange = { v = it },
+        range = CoreChoices.MIN_MTU.toFloat()..max.toFloat(),
+        steps = (max - CoreChoices.MIN_MTU) / 10 - 1,
+        onFinished = { onSave(((v / 10f).roundToInt() * 10).coerceIn(CoreChoices.MIN_MTU, max)) }
+    )
 }
 
 /** update19: TLS look and MASQUE server name. Folded and off by default. */

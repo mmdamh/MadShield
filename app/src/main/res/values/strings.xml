@@ -822,4 +822,12 @@
     <string name="ui_reset_title">Reset appearance?</string>
     <string name="ui_reset_msg">Colours, shapes, text and layout go back to the MadShield look. Your connection settings stay as they are.</string>
     <string name="ui_reset_confirm">Reset</string>
+    <string name="mtu_smart">Smart MTU</string>
+    <string name="mtu_smart_help">Each engine gets the size that suits it: WARP and link engines a safe one, Foxy a large one.</string>
+    <string name="mtu_warp">WARP and links: %1$d</string>
+    <string name="mtu_foxy">Foxy: %1$d</string>
+    <string name="mtu_smart_note">Foxy sends TCP only and every connection ends inside the phone, so a large MTU does not travel over the network; it just means fewer packets. WARP packets do travel, so keep that one low (1280 is safest). Applies to VPN mode.</string>
+    <string name="link_all">All links</string>
+    <string name="link_search">Search links</string>
+    <string name="link_no_match">No link matches.</string>
 </resources>
