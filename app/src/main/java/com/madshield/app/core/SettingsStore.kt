@@ -8,6 +8,7 @@ import androidx.security.crypto.MasterKey
 import com.madshield.app.ui.theme.ConnectStyle
 import com.madshield.app.ui.theme.DarkMode
 import com.madshield.app.ui.theme.UiPrefs
+import com.madshield.app.ui.theme.Palettes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -27,6 +28,9 @@ private val Context.dataStore by preferencesDataStore(name = "aethershield_setti
  * non-exportable AES-256-GCM key held in the Android Keystore. It is never
  * written to the plain DataStore file and never leaves the device.
  */
+/** Which design generation last saved the appearance values (see SettingsStore.storedThemeId). */
+private const val UI_DESIGN_GENERATION = 1
+
 class SettingsStore(private val context: Context) {
 
     private object Keys {
@@ -78,6 +82,18 @@ class SettingsStore(private val context: Context) {
         val AMOLED = booleanPreferencesKey("ui_amoled")
         val CUSTOM_COLOR = intPreferencesKey("ui_custom_color")
         val CONNECT_STYLE = stringPreferencesKey("ui_connect_style")
+        // Appearance studio (update53). UI_DESIGN marks which design generation wrote the values (see readUi).
+        val UI_DESIGN = intPreferencesKey("ui_design")
+        val UI_SURFACE = stringPreferencesKey("ui_surface")
+        val UI_CORNER = intPreferencesKey("ui_corner")
+        val UI_DENSITY = stringPreferencesKey("ui_density")
+        val UI_TEXT_SCALE = intPreferencesKey("ui_text_scale")
+        val UI_FONT = stringPreferencesKey("ui_font")
+        val UI_CONNECT_SIZE = stringPreferencesKey("ui_connect_size")
+        val UI_TAB_STYLE = stringPreferencesKey("ui_tab_style")
+        val UI_TAB_LABELS = booleanPreferencesKey("ui_tab_labels")
+        val UI_HOME_LAYOUT = stringPreferencesKey("ui_home_layout")
+        val UI_HOME_GLOW = booleanPreferencesKey("ui_home_glow")
 
         // Storage clean-up (update26). Never affects the tunnel.
         val STORAGE_AUTO = booleanPreferencesKey("storage_auto_clean")
@@ -92,14 +108,17 @@ class SettingsStore(private val context: Context) {
     private val backupStringKeys = listOf(
         Keys.MODE, Keys.TUN_ENGINE, Keys.ENGINE_KIND, Keys.FX_PORT_POLICY, Keys.PROTOCOL, Keys.APP_SELECTION_MODE,
         Keys.ZT_TEAM, Keys.EXIT_LOC, Keys.SCAN, Keys.IP_MODE, Keys.NOIZE, Keys.ECH_DNS, Keys.CHAIN, Keys.PSIPHON_REGION,
-        Keys.PERF, Keys.DOH_RESOLVERS, Keys.MASQUE_SNI, Keys.TLS_PRESET, Keys.THEME_ID, Keys.DARK_MODE, Keys.CONNECT_STYLE
+        Keys.PERF, Keys.DOH_RESOLVERS, Keys.MASQUE_SNI, Keys.TLS_PRESET, Keys.THEME_ID, Keys.DARK_MODE, Keys.CONNECT_STYLE,
+        Keys.UI_SURFACE, Keys.UI_DENSITY, Keys.UI_FONT, Keys.UI_CONNECT_SIZE, Keys.UI_TAB_STYLE, Keys.UI_HOME_LAYOUT
     ).associateBy { it.name }
     private val backupBoolKeys = listOf(
         Keys.KILL_SWITCH, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
         Keys.LIVE_UPDATE, Keys.POWER_SAVER, Keys.UDP_ENABLED, Keys.DOH_ON, Keys.DOH_VIA_TOR, Keys.DOH_SERVE_STALE,
-        Keys.DOH_FOR_DIRECT, Keys.AMOLED, Keys.STORAGE_AUTO, Keys.STORAGE_KEEP_ENGINE
+        Keys.DOH_FOR_DIRECT, Keys.AMOLED, Keys.STORAGE_AUTO, Keys.STORAGE_KEEP_ENGINE, Keys.UI_TAB_LABELS, Keys.UI_HOME_GLOW
     ).associateBy { it.name }
-    private val backupIntKeys = listOf(Keys.MTU, Keys.CUSTOM_COLOR, Keys.STORAGE_DAYS).associateBy { it.name }
+    private val backupIntKeys = listOf(
+        Keys.MTU, Keys.CUSTOM_COLOR, Keys.STORAGE_DAYS, Keys.UI_DESIGN, Keys.UI_CORNER, Keys.UI_TEXT_SCALE
+    ).associateBy { it.name }
     private val backupSetKeys = listOf(Keys.DNS, Keys.DIRECT_RULES, Keys.BLOCK_RULES, Keys.SELECTED_PACKAGES).associateBy { it.name }
 
     /** All backed-up settings that are set right now (an unset one is left out, so restoring it keeps the default). */
@@ -191,12 +210,32 @@ class SettingsStore(private val context: Context) {
     val configFlow: Flow<EngineConfig> = context.dataStore.data.map { readConfig(it) }
 
     private fun readUi(p: Preferences): UiPrefs = UiPrefs(
-        themeId = p[Keys.THEME_ID] ?: UiPrefs().themeId,
+        themeId = storedThemeId(p),
         darkMode = p[Keys.DARK_MODE]?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() } ?: DarkMode.SYSTEM,
         amoled = p[Keys.AMOLED] ?: false,
         customColor = p[Keys.CUSTOM_COLOR] ?: 0,
-        connectStyle = ConnectStyle.fromStored(p[Keys.CONNECT_STYLE])
+        connectStyle = ConnectStyle.fromStored(p[Keys.CONNECT_STYLE]),
+        surface = SurfaceStyle.fromStored(p[Keys.UI_SURFACE]),
+        corner = UiRanges.corner(p[Keys.UI_CORNER]),
+        density = UiDensity.fromStored(p[Keys.UI_DENSITY]),
+        textScale = UiRanges.textScale(p[Keys.UI_TEXT_SCALE]),
+        font = UiFont.fromStored(p[Keys.UI_FONT]),
+        connectSize = ConnectSize.fromStored(p[Keys.UI_CONNECT_SIZE]),
+        tabBar = TabBarStyle.fromStored(p[Keys.UI_TAB_STYLE]),
+        tabLabels = p[Keys.UI_TAB_LABELS] ?: true,
+        homeLayout = HomeLayout.decode(p[Keys.UI_HOME_LAYOUT]),
+        homeGlow = p[Keys.UI_HOME_GLOW] ?: true
     )
+
+    /**
+     * Older versions wrote every appearance value on any change, so "aurora" in their data usually means "never chose a
+     * theme": it was the default. Until this design generation has saved once, it is read as the new default. After
+     * that a stored "aurora" is a real choice and is kept.
+     */
+    private fun storedThemeId(p: Preferences): String {
+        val stored = p[Keys.THEME_ID] ?: return UiPrefs().themeId
+        return if (p[Keys.UI_DESIGN] == null && stored == Palettes.LEGACY_DEFAULT_ID) Palettes.DEFAULT_ID else stored
+    }
 
     val uiPrefsFlow: Flow<UiPrefs> = context.dataStore.data.map { readUi(it) }
 
@@ -213,6 +252,17 @@ class SettingsStore(private val context: Context) {
             p[Keys.AMOLED] = current.amoled
             p[Keys.CUSTOM_COLOR] = current.customColor
             p[Keys.CONNECT_STYLE] = current.connectStyle.name
+            p[Keys.UI_DESIGN] = UI_DESIGN_GENERATION
+            p[Keys.UI_SURFACE] = current.surface.name
+            p[Keys.UI_CORNER] = UiRanges.corner(current.corner)
+            p[Keys.UI_DENSITY] = current.density.name
+            p[Keys.UI_TEXT_SCALE] = UiRanges.textScale(current.textScale)
+            p[Keys.UI_FONT] = current.font.name
+            p[Keys.UI_CONNECT_SIZE] = current.connectSize.name
+            p[Keys.UI_TAB_STYLE] = current.tabBar.name
+            p[Keys.UI_TAB_LABELS] = current.tabLabels
+            p[Keys.UI_HOME_LAYOUT] = current.homeLayout.encode()
+            p[Keys.UI_HOME_GLOW] = current.homeGlow
         }
     }
 

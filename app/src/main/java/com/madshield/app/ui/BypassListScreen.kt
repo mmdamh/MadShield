@@ -3,22 +3,27 @@ package com.madshield.app.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.madshield.app.R
 import com.madshield.app.core.AetherController
@@ -28,9 +33,25 @@ import com.madshield.app.core.RuleLists
 import com.madshield.app.core.RuleParser
 import com.madshield.app.core.RuleSource
 import com.madshield.app.core.RuleTarget
-import com.madshield.app.ui.components.BackTopBar
-import com.madshield.app.ui.components.HelperText
-import com.madshield.app.ui.components.MonoFamily
+import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadButtonKind
+import com.madshield.app.ui.components.MadDivider
+import com.madshield.app.ui.components.MadGroup
+import com.madshield.app.ui.components.MadIconButton
+import com.madshield.app.ui.components.MadMore
+import com.madshield.app.ui.components.MadNotice
+import com.madshield.app.ui.components.MadPad
+import com.madshield.app.ui.components.MadProgress
+import com.madshield.app.ui.components.MadRow
+import com.madshield.app.ui.components.MadScreen
+import com.madshield.app.ui.components.MadSeg
+import com.madshield.app.ui.components.MadSegments
+import com.madshield.app.ui.components.MadSwitch
+import com.madshield.app.ui.components.MadTag
+import com.madshield.app.ui.components.MadTextField
+import com.madshield.app.ui.components.MadTone
+import com.madshield.app.ui.components.followLayout
+import com.madshield.app.ui.theme.Mad
 import java.text.DateFormat
 import java.util.Date
 
@@ -55,7 +76,6 @@ fun BypassListScreen(config: EngineConfig, onUpdate: ((EngineConfig) -> EngineCo
     var directText by remember(config.directRules) { mutableStateOf(config.directRules.joinToString("\n")) }
     var blockText by remember(config.blockRules) { mutableStateOf(config.blockRules.joinToString("\n")) }
     var url by remember { mutableStateOf("") }
-    val mono = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr)
     val target = if (tab == 0) RuleTarget.DIRECT else RuleTarget.BLOCK
 
     // Any file type: hosts files and list dumps often have no "text/plain" type and would be greyed out.
@@ -68,25 +88,28 @@ fun BypassListScreen(config: EngineConfig, onUpdate: ((EngineConfig) -> EngineCo
 
     DisposableEffect(Unit) { onDispose { lists.clearMessage() } }
 
-    Scaffold(topBar = { BackTopBar(stringResource(R.string.rules_title), onBack) }) { padding ->
-        Column(
-            Modifier.padding(padding).verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp)
-        ) {
-            TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surface) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(stringResource(R.string.rules_direct)) })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(stringResource(R.string.rules_block)) })
-            }
-            Spacer(Modifier.height(12.dp))
-            HelperText(stringResource(if (tab == 0) R.string.rules_direct_help else R.string.rules_block_help))
-            Spacer(Modifier.height(12.dp))
+    MadScreen(title = stringResource(R.string.rules_title), onBack = onBack) {
+        MadSegments(
+            options = listOf(
+                MadSeg(0, stringResource(R.string.rules_direct)),
+                MadSeg(1, stringResource(R.string.rules_block))
+            ),
+            selected = tab, onSelect = { tab = it }, label = stringResource(R.string.rules_title)
+        )
+        Text(
+            stringResource(if (tab == 0) R.string.rules_direct_help else R.string.rules_block_help),
+            style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.inkSub,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
 
-            // ---- imported lists
-            Text(stringResource(R.string.rules_sources_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        // ---- imported lists
+        MadGroup(header = stringResource(R.string.rules_sources_title)) {
             val mine = sources.filter { it.target == target }
             if (mine.isEmpty()) {
-                HelperText(stringResource(R.string.rules_sources_empty))
+                MadPad { Text(stringResource(R.string.rules_sources_empty), style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.inkSub) }
             } else {
-                mine.forEach { src ->
+                mine.forEachIndexed { i, src ->
+                    if (i > 0) MadDivider()
                     SourceRow(
                         src = src,
                         busy = status.busy,
@@ -96,102 +119,82 @@ fun BypassListScreen(config: EngineConfig, onUpdate: ((EngineConfig) -> EngineCo
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = { picker.launch(arrayOf("*/*")) },
-                enabled = !status.busy,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Rounded.UploadFile, null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.rules_import))
+            MadDivider()
+            MadRow(stringResource(R.string.rules_import), icon = Icons.Rounded.UploadFile, enabled = !status.busy, onClick = { picker.launch(arrayOf("*/*")) })
+            MadDivider()
+            MadPad {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MadTextField(
+                        url, { url = it }, modifier = Modifier.weight(1f),
+                        placeholder = "https://…", mono = true, ltrText = true
+                    )
+                    MadIconButton(
+                        Icons.Rounded.Add, stringResource(R.string.rules_url_add),
+                        onClick = { lists.addUrl(url, target, tunnelPort()); url = "" },
+                        enabled = url.isNotBlank() && !status.busy
+                    )
+                }
+                MadMore(stringResource(R.string.rules_url_help), Modifier.padding(top = 4.dp))
             }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = url, onValueChange = { url = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    textStyle = mono,
-                    placeholder = { Text("https://…", style = mono) }
-                )
-                Spacer(Modifier.width(8.dp))
-                FilledTonalIconButton(
-                    onClick = { lists.addUrl(url, target, tunnelPort()); url = "" },
-                    enabled = url.isNotBlank() && !status.busy
-                ) { Icon(Icons.Rounded.Add, stringResource(R.string.rules_url_add)) }
-            }
-            HelperText(stringResource(R.string.rules_url_help))
-            // ---- recommended lists
-            val recommended = RECOMMENDED.filter { it.target == target }
-            fun isAdded(r: Recommended) = sources.any { it.url.equals(r.url, ignoreCase = true) && it.target == target }
-            val toAdd = recommended.filter { it.default && !isAdded(it) }
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.rules_recommended_title), style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = { lists.addMany(toAdd.map { it.url to it.name }, target, tunnelPort()) },
-                    enabled = toAdd.isNotEmpty() && !status.busy
-                ) { Text(stringResource(R.string.rules_add_all)) }
-            }
+        }
+
+        // ---- recommended lists
+        val recommended = RECOMMENDED.filter { it.target == target }
+        fun isAdded(r: Recommended) = sources.any { it.url.equals(r.url, ignoreCase = true) && it.target == target }
+        val toAdd = recommended.filter { it.default && !isAdded(it) }
+        MadGroup(header = stringResource(R.string.rules_recommended_title), footer = stringResource(R.string.rules_size_note)) {
+            MadRow(
+                stringResource(R.string.rules_add_all), icon = Icons.Rounded.Add, chevron = false,
+                enabled = toAdd.isNotEmpty() && !status.busy,
+                onClick = { lists.addMany(toAdd.map { it.url to it.name }, target, tunnelPort()) }
+            )
             recommended.forEach { r ->
+                MadDivider()
                 val added = isAdded(r)
-                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                        Text(
-                            stringResource(r.descRes), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                MadRow(
+                    r.name, subtitle = stringResource(r.descRes), chevron = false,
+                    trailing = {
+                        if (added) MadTag(stringResource(R.string.rules_added), tone = MadTone.Ok)
+                        else MadButton(
+                            stringResource(R.string.rules_add), kind = MadButtonKind.Tinted, compact = true, enabled = !status.busy,
+                            onClick = { lists.addUrl(r.url, target, tunnelPort(), r.name) }
                         )
                     }
-                    TextButton(
-                        onClick = { lists.addUrl(r.url, target, tunnelPort(), r.name) },
-                        enabled = !added && !status.busy
-                    ) { Text(stringResource(if (added) R.string.rules_added else R.string.rules_add)) }
+                )
+            }
+        }
+        if (status.busy) MadProgress(Modifier.fillMaxWidth())
+        status.message?.let { MadNotice(it, tone = if (status.error) MadTone.Danger else MadTone.Info) }
+
+        // ---- typed rules
+        MadGroup(header = stringResource(R.string.rules_manual_title)) {
+            MadPad {
+                if (tab == 0) {
+                    MadTextField(
+                        directText, { directText = it },
+                        placeholder = "example.ir\nfull:bank.example.ir\nkeyword:sheba\n10.0.0.0/8",
+                        mono = true, ltrText = true, singleLine = false, minLines = 6
+                    )
+                } else {
+                    MadTextField(
+                        blockText, { blockText = it },
+                        placeholder = "ads.example.com\nkeyword:tracker",
+                        mono = true, ltrText = true, singleLine = false, minLines = 6
+                    )
                 }
             }
-            if (status.busy) {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            status.message?.let { HelperText(it, error = status.error) }
-            HelperText(stringResource(R.string.rules_size_note))
-
-            // ---- typed rules
-            Spacer(Modifier.height(20.dp))
-            Text(stringResource(R.string.rules_manual_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(8.dp))
-            if (tab == 0) {
-                OutlinedTextField(
-                    value = directText, onValueChange = { directText = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp),
-                    textStyle = mono,
-                    placeholder = { Text("example.ir\nfull:bank.example.ir\nkeyword:sheba\n10.0.0.0/8", style = mono) }
-                )
-            } else {
-                OutlinedTextField(
-                    value = blockText, onValueChange = { blockText = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp),
-                    textStyle = mono,
-                    placeholder = { Text("ads.example.com\nkeyword:tracker", style = mono) }
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            // One Save for both boxes: saving from one tab used to throw away unsaved edits in the other.
-            Button(
-                onClick = {
-                    val d = RuleParser.normalizeManual(directText)
-                    val b = RuleParser.normalizeManual(blockText)
-                    onUpdate { it.copy(directRules = d, blockRules = b) }
-                    onBack()
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(R.string.action_save)) }
-            Spacer(Modifier.height(24.dp))
         }
+        // One Save for both boxes: saving from one tab used to throw away unsaved edits in the other.
+        MadButton(
+            stringResource(R.string.action_save),
+            onClick = {
+                val d = RuleParser.normalizeManual(directText)
+                val b = RuleParser.normalizeManual(blockText)
+                onUpdate { it.copy(directRules = d, blockRules = b) }
+                onBack()
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -251,24 +254,17 @@ private fun SourceRow(
     onDelete: () -> Unit
 ) {
     val date = remember(src.updatedAt) { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(src.updatedAt)) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                src.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                stringResource(R.string.rules_source_sub, src.count, date),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (src.dropped > 0) HelperText(stringResource(R.string.rules_source_dropped, src.dropped), error = true)
-        }
-        if (onRefresh != null) {
-            IconButton(onClick = onRefresh, enabled = !busy) {
-                Icon(Icons.Rounded.Refresh, stringResource(R.string.rules_source_refresh))
+    MadRow(
+        src.name, subtitle = stringResource(R.string.rules_source_sub, src.count, date), chevron = false,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onRefresh != null) MadIconButton(Icons.Rounded.Refresh, stringResource(R.string.rules_source_refresh), onRefresh, enabled = !busy)
+                MadIconButton(Icons.Rounded.Delete, stringResource(R.string.rules_source_delete), onDelete)
+                MadSwitch(checked = src.enabled, onChange = onToggle)
             }
         }
-        IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, stringResource(R.string.rules_source_delete)) }
-        Switch(checked = src.enabled, onCheckedChange = onToggle)
+    )
+    if (src.dropped > 0) {
+        MadPad(vertical = 6.dp) { MadNotice(stringResource(R.string.rules_source_dropped, src.dropped), tone = MadTone.Danger) }
     }
 }

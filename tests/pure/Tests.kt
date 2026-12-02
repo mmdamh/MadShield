@@ -199,6 +199,7 @@ fun main() {
     linkProfileTests()
     stabilityTests()
     connectionViewTests()
+    uiOptionTests()
 
     println(if (fails == 0) "ALL PASSED" else "$fails FAILED")
     if (fails > 0) kotlin.system.exitProcess(1)

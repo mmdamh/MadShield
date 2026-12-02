@@ -10,20 +10,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -35,9 +31,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.madshield.app.core.*
 import com.madshield.app.ui.*
-import com.madshield.app.ui.components.FloatingNavBar
+import com.madshield.app.ui.components.MadDialog
+import com.madshield.app.ui.components.MadTabBar
 import com.madshield.app.ui.components.Motion
 import com.madshield.app.ui.components.Tab
+import com.madshield.app.ui.theme.Mad
 import com.madshield.app.ui.theme.MadShieldTheme
 import com.madshield.app.ui.theme.DarkMode
 import com.madshield.app.ui.theme.UiPrefs
@@ -195,20 +193,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (askReconnect) {
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = { laterKey = nowKey; askReconnect = false },
-                        title = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.reconnect_title)) },
-                        text = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.reconnect_body)) },
-                        confirmButton = {
-                            androidx.compose.material3.TextButton(onClick = { askReconnect = false; reconnect(config) }) {
-                                androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.reconnect_now))
-                            }
-                        },
-                        dismissButton = {
-                            androidx.compose.material3.TextButton(onClick = { laterKey = nowKey; askReconnect = false }) {
-                                androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(R.string.reconnect_later))
-                            }
-                        }
+                    MadDialog(
+                        onDismiss = { laterKey = nowKey; askReconnect = false },
+                        title = androidx.compose.ui.res.stringResource(R.string.reconnect_title),
+                        message = androidx.compose.ui.res.stringResource(R.string.reconnect_body),
+                        confirmText = androidx.compose.ui.res.stringResource(R.string.reconnect_now),
+                        onConfirm = { askReconnect = false; reconnect(config) },
+                        dismissText = androidx.compose.ui.res.stringResource(R.string.reconnect_later),
+                        onDismissClick = { laterKey = nowKey; askReconnect = false }
                     )
                 }
 
@@ -218,67 +210,64 @@ class MainActivity : ComponentActivity() {
                 val dir = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
                 NavHost(
                     nav, startDestination = "main", modifier = Modifier.imePadding(),
-                    enterTransition = { Motion.arrive(dir) },
-                    exitTransition = { Motion.cover(dir) },
-                    popEnterTransition = { Motion.arrive(-dir) },
-                    popExitTransition = { Motion.cover(-dir) }
+                    enterTransition = { Motion.pushIn(dir) },
+                    exitTransition = { Motion.pushUnder(dir) },
+                    popEnterTransition = { Motion.popIn(dir) },
+                    popExitTransition = { Motion.popOut(dir) }
                 ) {
                     composable("main") {
-                        val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                        val padding = PaddingValues(top = top)
-                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        // Each tab keeps its own scroll position while another tab is shown.
+                        val holder = rememberSaveableStateHolder()
+                        Box(Modifier.fillMaxSize().background(Mad.colors.bg)) {
                             AnimatedContent(
                                 targetState = tab,
-                                transitionSpec = {
-                                    // Further along the bar = arrives from the end side; back = from the start side.
-                                    val step = if (targetState.ordinal >= initialState.ordinal) dir else -dir
-                                    Motion.arrive(step) togetherWith Motion.cover(step)
-                                },
+                                transitionSpec = { Motion.tabs },
                                 label = "tabs"
                             ) { current ->
-                                when (current) {
-                                    Tab.Home -> HomeScreen(
-                                        config = config,
-                                        connectionState = connectionState,
-                                        onUpdate = { t -> updateConfig(t) },
-                                        onConnect = { requestConnect(config) },
-                                        onDisconnect = { disconnect(config) },
-                                        onOpenLog = { nav.navigate("log") },
-                                        onOpenConnections = { nav.navigate("connections") },
-                                        onOpenUsage = { nav.navigate("usage") },
-                                        onOpenAdvanced = { nav.navigate("advanced") },
-                                        onOpenFirefox = { nav.navigate("fxvpn") },
-                                        connectStyle = uiPrefs.connectStyle,
-                                        contentPadding = padding
-                                    )
-                                    Tab.Dns -> DnsScreen(config, { t -> updateConfig(t) }, padding, connectionState)
-                                    Tab.Routing -> RoutingScreen(
-                                        config,
-                                        connectionState,
-                                        onUpdate = { t -> updateConfig(t) },
-                                        onOpenBypass = { nav.navigate("bypass") },
-                                        onOpenApps = { nav.navigate("apps") },
-                                        contentPadding = padding
-                                    )
-                                    Tab.Settings -> SettingsScreen(
-                                        config,
-                                        onUpdate = { t -> updateConfig(t) },
-                                        onOpenAppearance = { nav.navigate("appearance") },
-                                        onOpenAdvanced = { nav.navigate("advanced") },
-                                        onOpenDiagnostics = { nav.navigate("diagnostics") },
-                                        onOpenConnections = { nav.navigate("connections") },
-                                        onOpenUsage = { nav.navigate("usage") },
-                                        onOpenStorage = { nav.navigate("storage") },
-                                        onOpenBackup = { nav.navigate("backup") },
-                                        onAskPermission = { askPermission(it) },
-                                        contentPadding = padding
-                                    )
+                                holder.SaveableStateProvider(current.name) {
+                                    when (current) {
+                                        Tab.Home -> HomeScreen(
+                                            config = config,
+                                            connectionState = connectionState,
+                                            onUpdate = { t -> updateConfig(t) },
+                                            onConnect = { requestConnect(config) },
+                                            onDisconnect = { disconnect(config) },
+                                            onOpenLog = { nav.navigate("log") },
+                                            onOpenConnections = { nav.navigate("connections") },
+                                            onOpenUsage = { nav.navigate("usage") },
+                                            onOpenAdvanced = { nav.navigate("advanced") },
+                                            onOpenFirefox = { nav.navigate("fxvpn") },
+                                            onOpenRoute = { tab = Tab.Routing },
+                                            onOpenDns = { tab = Tab.Dns },
+                                            prefs = uiPrefs
+                                        )
+                                        Tab.Dns -> DnsScreen(config, { t -> updateConfig(t) }, connectionState)
+                                        Tab.Routing -> RoutingScreen(
+                                            config,
+                                            connectionState,
+                                            onUpdate = { t -> updateConfig(t) },
+                                            onOpenBypass = { nav.navigate("bypass") },
+                                            onOpenApps = { nav.navigate("apps") }
+                                        )
+                                        Tab.Settings -> SettingsScreen(
+                                            config,
+                                            onUpdate = { t -> updateConfig(t) },
+                                            onOpenAppearance = { nav.navigate("appearance") },
+                                            onOpenAdvanced = { nav.navigate("advanced") },
+                                            onOpenDiagnostics = { nav.navigate("diagnostics") },
+                                            onOpenConnections = { nav.navigate("connections") },
+                                            onOpenUsage = { nav.navigate("usage") },
+                                            onOpenStorage = { nav.navigate("storage") },
+                                            onOpenBackup = { nav.navigate("backup") },
+                                            onAskPermission = { askPermission(it) }
+                                        )
+                                    }
                                 }
                             }
-                            // The floating bar would ride on top of the keyboard, so it hides while typing.
+                            // The bar would ride on top of the keyboard, so it hides while typing.
                             val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                             if (!keyboardOpen) Box(Modifier.align(Alignment.BottomCenter)) {
-                                FloatingNavBar(current = tab, onSelect = { tab = it })
+                                MadTabBar(current = tab, onSelect = { tab = it }, style = uiPrefs.tabBar, showLabels = uiPrefs.tabLabels)
                             }
                         }
                     }

@@ -1,65 +1,116 @@
 package com.madshield.app.ui
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import android.widget.Toast
 import com.madshield.app.R
-import com.madshield.app.core.*
-import com.madshield.app.ui.components.CookieBlob
+import com.madshield.app.core.AetherController
+import com.madshield.app.core.Chain
+import com.madshield.app.core.ConnectSize
+import com.madshield.app.core.ConnectionMode
+import com.madshield.app.core.ConnectionState
+import com.madshield.app.core.DiagnosticsHub
+import com.madshield.app.core.DnsPresets
+import com.madshield.app.core.EngineConfig
+import com.madshield.app.core.EngineKind
+import com.madshield.app.core.ExitIpHub
+import com.madshield.app.core.ExitCheck
+import com.madshield.app.core.FxRuntime
+import com.madshield.app.core.HomeBlock
+import com.madshield.app.core.PrivacyChain
+import com.madshield.app.core.Protocol
+import com.madshield.app.core.SleepTimer
+import com.madshield.app.core.TunnelConfig
+import com.madshield.app.ui.components.ConnectControl
+import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadButtonKind
+import com.madshield.app.ui.components.MadDivider
+import com.madshield.app.ui.components.MadGroup
+import com.madshield.app.ui.components.MadIconButton
+import com.madshield.app.ui.components.MadMark
+import com.madshield.app.ui.components.MadProgress
+import com.madshield.app.ui.components.MadRow
+import com.madshield.app.ui.components.MadSeg
+import com.madshield.app.ui.components.MadSegments
+import com.madshield.app.ui.components.MadTag
+import com.madshield.app.ui.components.MadTone
+import com.madshield.app.ui.components.MadCard
 import com.madshield.app.ui.components.NavClearance
-import com.madshield.app.ui.components.rememberTick
+import com.madshield.app.ui.components.followLayout
 import com.madshield.app.ui.components.rememberIsForeground
-import com.madshield.app.ui.components.PillToggle
-import com.madshield.app.ui.theme.ConnectStyle
+import com.madshield.app.ui.theme.Mad
+import com.madshield.app.ui.theme.UiPrefs
+import com.madshield.app.ui.theme.tabular
 import kotlinx.coroutines.delay
 import java.util.Locale
 
 /**
- * Home tab. Everything on screen is driven by [connectionState], i.e. the real
- * service state (health-checked), never a local tap toggle: tapping Connect
- * shows "Connecting" at once and only becomes "Connected" after the service has
- * seen a real SOCKS5 answer from the engine.
+ * Home. Everything on screen is driven by [connectionState], i.e. the real service state (health-checked), never a
+ * local tap toggle: tapping Connect shows "Connecting" at once and only becomes "Connected" after the service has seen
+ * a real SOCKS5 answer from the engine.
  *
- * Look and layout follow the ZedSecure home screen (big scalloped connect
- * button on a rounded hero card, pill chips, asymmetric download/upload tiles),
- * re-implemented from scratch with stable Material 3 APIs and plain Canvas.
+ * Structure: a brand bar, then the stage (the connect control, one large status line, the timer, one hint line, the
+ * exit address), then the blocks below it in the order the person chose under Appearance: live traffic, what the
+ * connection is using (each row opens the tab where it is changed), and the shortcuts. A soft light fills the stage
+ * once, when the connection comes up, and then stays still.
  */
 @Composable
 fun HomeScreen(
@@ -73,10 +124,13 @@ fun HomeScreen(
     onOpenUsage: () -> Unit,
     onOpenAdvanced: () -> Unit,
     onOpenFirefox: () -> Unit,
-    contentPadding: PaddingValues,
-    connectStyle: ConnectStyle = ConnectStyle.BLOB
+    onOpenRoute: () -> Unit,
+    onOpenDns: () -> Unit,
+    prefs: UiPrefs,
+    bottomClearance: Dp = NavClearance
 ) {
-    // update41: exit address under the Connect button, and the sleep timer.
+    val c = Mad.colors
+    // Exit address under the connect control, and the sleep timer.
     val running by AetherController.active.collectAsState()
     val socksPort = running?.socksPort ?: config.socksPort
     var showExit by remember { mutableStateOf(false) }
@@ -93,187 +147,115 @@ fun HomeScreen(
             ExitIpHub.check(socksPort, ipv6 = false, tries = 2)
         }
     }
+    val live = connectionState is ConnectionState.Connected
+    val glow = animateFloatAsState(if (live && prefs.homeGlow) 1f else 0f, tween(if (live) 1100 else 400), label = "home-glow")
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(contentPadding)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-    ) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.weight(1f).padding(start = 4.dp)
+    Box(Modifier.fillMaxSize().background(c.bg)) {
+        // The light of a live connection: drawn once as a layer, it only fades in; nothing here moves afterwards.
+        Box(
+            Modifier.fillMaxWidth().height(520.dp).graphicsLayer { alpha = glow.value }
+                .background(Brush.radialGradient(listOf(c.accent.copy(alpha = if (c.dark) 0.30f else 0.17f), Color.Transparent)))
+        )
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(Mad.metrics.gap)
+        ) {
+            BrandBar(
+                sleep = if (live) ({ showSleep = true }) else null,
+                onOpenLog = onOpenLog
             )
-            // update41: sleep timer, only while there is a connection to stop.
-            if (connectionState is ConnectionState.Connected) {
-                SleepButton(onClick = { showSleep = true })
-                Spacer(Modifier.width(8.dp))
-            }
-            FilledTonalIconButton(onClick = onOpenLog) {
-                Icon(Icons.Rounded.Terminal, contentDescription = stringResource(R.string.log_title))
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        // update28: the connection engine. Only offered when this build carries the Foxy core.
-        val homeCtx = LocalContext.current
-        if (remember { FxRuntime.isInBuild(homeCtx) }) {
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                PillToggle(
+            // The connection engine. Only offered when this build carries the Foxy core.
+            val homeCtx = LocalContext.current
+            if (remember { FxRuntime.isInBuild(homeCtx) }) {
+                MadSegments(
                     options = listOf(
-                        stringResource(R.string.fx_engine_warp) to EngineKind.WARP,
-                        stringResource(R.string.fx_engine_firefox) to EngineKind.FIREFOX
+                        MadSeg(EngineKind.WARP, stringResource(R.string.fx_engine_warp)),
+                        MadSeg(EngineKind.FIREFOX, stringResource(R.string.fx_engine_firefox))
                     ),
                     selected = config.engineKind,
-                    enabled = connectionState is ConnectionState.Idle || connectionState is ConnectionState.Error,
-                    onSelect = { k -> onUpdate { it.copy(engineKind = k) } }
+                    onSelect = { k -> onUpdate { it.copy(engineKind = k) } },
+                    enabled = connectionState is ConnectionState.Idle || connectionState is ConnectionState.Error
                 )
             }
-        }
-        Spacer(Modifier.height(12.dp))
 
-        if (connectionState is ConnectionState.Error) {
-            ErrorCard(connectionState.message, onRetry = onConnect, onStop = onDisconnect, onLog = onOpenLog)
-        } else {
-            HeroCard(config, connectionState, connectStyle, below = { ExitIpChip(onClick = { showExit = true }) }, onTap = {
-                when (connectionState) {
-                    is ConnectionState.Idle -> onConnect()
-                    is ConnectionState.Connected, is ConnectionState.Connecting -> onDisconnect()
-                    else -> {}
+            if (connectionState is ConnectionState.Error) {
+                ErrorStage(connectionState.message, onRetry = onConnect, onStop = onDisconnect, onLog = onOpenLog)
+            } else {
+                Stage(config, connectionState, prefs, onTap = {
+                    when (connectionState) {
+                        is ConnectionState.Idle -> onConnect()
+                        is ConnectionState.Connected, is ConnectionState.Connecting -> onDisconnect()
+                        else -> {}
+                    }
+                }, onOpenExit = { showExit = true })
+            }
+
+            if (config.engineKind == EngineKind.FIREFOX) {
+                MadGroup {
+                    MadRow(
+                        stringResource(R.string.fx_tile_title), subtitle = stringResource(R.string.fx_tile_sub),
+                        icon = Icons.Rounded.Language, onClick = onOpenFirefox
+                    )
                 }
-            })
-        }
+            }
 
-        Spacer(Modifier.height(10.dp))
-        FactChips(config, running)
-        Spacer(Modifier.height(10.dp))
-        if (config.mode == ConnectionMode.VPN) {
-            TrafficTiles(active = connectionState is ConnectionState.Connected)
-        } else {
-            ProxyAddressPill(config.socksPort, visible = connectionState is ConnectionState.Connected)
+            for (block in prefs.homeLayout.visible) {
+                when (block) {
+                    HomeBlock.TRAFFIC ->
+                        if (config.mode == ConnectionMode.VPN) TrafficPanel(active = live)
+                        else ProxyAddress(config.socksPort, visible = live)
+                    HomeBlock.DETAILS ->
+                        Details(config, running, onOpenRoute, onOpenDns, onOpenAdvanced)
+                    HomeBlock.SHORTCUTS ->
+                        MadGroup {
+                            MadRow(
+                                stringResource(R.string.conn_title), subtitle = stringResource(R.string.tile_conn_sub),
+                                icon = Icons.Rounded.SwapVert, onClick = onOpenConnections
+                            )
+                            MadDivider(withIcon = true)
+                            MadRow(
+                                stringResource(R.string.usage_title), subtitle = stringResource(R.string.tile_usage_sub),
+                                icon = Icons.Rounded.DataUsage, onClick = onOpenUsage
+                            )
+                            MadDivider(withIcon = true)
+                            MadRow(
+                                stringResource(R.string.sec_advanced), subtitle = stringResource(R.string.tile_advanced_sub),
+                                icon = Icons.Rounded.Tune, onClick = onOpenAdvanced
+                            )
+                        }
+                }
+            }
+            // Room for the floating tab bar, so it never covers the last group.
+            Spacer(Modifier.navigationBarsPadding().height(bottomClearance - 8.dp))
         }
-        Spacer(Modifier.height(10.dp))
-        if (config.engineKind == EngineKind.FIREFOX) {
-            FirefoxTile(onOpenFirefox)
-            Spacer(Modifier.height(10.dp))
-        }
-        ShortcutTiles(onOpenConnections, onOpenUsage, onOpenAdvanced)
-        // Bottom padding so the floating navigation bar never covers the last card.
-        Spacer(Modifier.height(NavClearance))
     }
 
-    if (showExit && connectionState is ConnectionState.Connected) {
+    if (showExit && live) {
         ExitIpSheet(socksPort, vpnMode = config.mode == ConnectionMode.VPN, onDismiss = { showExit = false })
     }
-    if (showSleep && connectionState is ConnectionState.Connected) {
+    if (showSleep && live) {
         SleepTimerSheet(proxyOnly = (running ?: config).mode == ConnectionMode.PROXY_ONLY, onDismiss = { showSleep = false })
     }
 }
 
-/** Opens the Foxy page (sign in, data left, location). Only shown while the Foxy engine is selected. */
 @Composable
-private fun FirefoxTile(onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Surface(onClick = onClick, shape = RoundedCornerShape(28.dp), color = cs.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Text(stringResource(R.string.fx_tile_title), style = MaterialTheme.typography.titleSmall, color = cs.onTertiaryContainer)
-            Text(stringResource(R.string.fx_tile_sub), style = MaterialTheme.typography.bodySmall, color = cs.onTertiaryContainer.copy(alpha = 0.75f))
+private fun BrandBar(sleep: (() -> Unit)?, onOpenLog: () -> Unit) {
+    val c = Mad.colors
+    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            MadMark(26.dp, c.accent)
+            Spacer(Modifier.width(9.dp))
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = c.ink, maxLines = 1)
         }
-    }
-}
-
-/** Three one-tap shortcuts under the status: Connections, Usage, Advanced. They only open pages; nothing runs here. */
-@Composable
-private fun ShortcutTiles(onConnections: () -> Unit, onUsage: () -> Unit, onAdvanced: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ShortcutTile(Icons.Rounded.SwapVert, stringResource(R.string.conn_title), stringResource(R.string.tile_conn_sub), onConnections, Modifier.weight(1f).fillMaxHeight())
-        ShortcutTile(Icons.Rounded.DataUsage, stringResource(R.string.usage_title), stringResource(R.string.tile_usage_sub), onUsage, Modifier.weight(1f).fillMaxHeight())
-        ShortcutTile(Icons.Rounded.Tune, stringResource(R.string.sec_advanced), stringResource(R.string.tile_advanced_sub), onAdvanced, Modifier.weight(1f).fillMaxHeight())
-    }
-}
-
-@Composable
-private fun ShortcutTile(icon: ImageVector, title: String, sub: String, onClick: () -> Unit, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
-    Surface(onClick = onClick, shape = RoundedCornerShape(28.dp), color = cs.primaryContainer, modifier = modifier) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
-            Icon(icon, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.height(14.dp))
-            Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onPrimaryContainer, maxLines = 1)
-            Text(sub, style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer.copy(alpha = 0.75f), maxLines = 1)
+        if (sleep != null) {
+            SleepButton(onClick = sleep)
+            Spacer(Modifier.width(4.dp))
         }
+        MadIconButton(Icons.Rounded.Terminal, stringResource(R.string.log_title), onOpenLog)
     }
 }
 
-// ----------------------------------------------------------------------- hero
-
-@Composable
-private fun HeroCard(
-    config: EngineConfig, state: ConnectionState, style: ConnectStyle,
-    below: @Composable () -> Unit, onTap: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val live = state is ConnectionState.Connected
-    val busy = state is ConnectionState.Connecting || state is ConnectionState.Disconnecting
-    val container by animateColorAsState(if (live) cs.primaryContainer else cs.surfaceContainer, label = "hero-bg")
-    val ink by animateColorAsState(if (live) cs.onPrimaryContainer else cs.onSurface, label = "hero-ink")
-    val sub by animateColorAsState(
-        if (live) cs.onPrimaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant, label = "hero-sub"
-    )
-
-    Surface(shape = RoundedCornerShape(44.dp), color = container, modifier = Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 26.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            ConnectButton(state, style, onTap)
-            Spacer(Modifier.height(18.dp))
-            AnimatedContent(
-                targetState = statusRes(state),
-                transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(140)) },
-                label = "hero-status"
-            ) { res ->
-                Text(
-                    stringResource(res),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = ink,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                stringResource(
-                    when {
-                        state is ConnectionState.Disconnecting -> R.string.hint_disconnecting
-                        busy -> R.string.hint_busy
-                        live && config.mode == ConnectionMode.VPN -> R.string.hint_live_vpn
-                        live -> R.string.hint_live_proxy
-                        else -> R.string.hint_idle
-                    }
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = sub,
-                textAlign = TextAlign.Center
-            )
-            if (live) {
-                Spacer(Modifier.height(14.dp))
-                below()
-            }
-            if (busy) {
-                Spacer(Modifier.height(14.dp))
-                LinearProgressIndicator(
-                    modifier = Modifier.width(156.dp).clip(CircleShape),
-                    color = cs.primary,
-                    trackColor = cs.primary.copy(alpha = 0.18f)
-                )
-            }
-        }
-    }
-}
+// ----------------------------------------------------------------------------------------------------- stage
 
 private fun statusRes(s: ConnectionState): Int = when (s) {
     is ConnectionState.Idle -> R.string.status_idle
@@ -283,179 +265,61 @@ private fun statusRes(s: ConnectionState): Int = when (s) {
     is ConnectionState.Error -> R.string.status_error
 }
 
-/**
- * The Home connect button in the shape the user picked under Appearance. BLOB is the original animated cookie;
- * the others are static shapes (only a one-shot colour change when the state changes), so they cost nothing
- * while idle or in the background.
- */
+private fun sizeOf(s: ConnectSize): Dp = when (s) {
+    ConnectSize.SMALL -> 176.dp
+    ConnectSize.MEDIUM -> 212.dp
+    ConnectSize.LARGE -> 252.dp
+}
+
 @Composable
-private fun ConnectButton(state: ConnectionState, style: ConnectStyle, onTap: () -> Unit) {
-    if (style == ConnectStyle.BLOB) {
-        ConnectBlob(state, onTap)
-        return
-    }
-    val cs = MaterialTheme.colorScheme
+private fun Stage(config: EngineConfig, state: ConnectionState, prefs: UiPrefs, onTap: () -> Unit, onOpenExit: () -> Unit) {
+    val c = Mad.colors
     val live = state is ConnectionState.Connected
     val busy = state is ConnectionState.Connecting || state is ConnectionState.Disconnecting
-    val fill by animateColorAsState(
-        when { live -> cs.primary; busy -> cs.tertiary; else -> cs.primaryContainer }, label = "btn-fill"
-    )
-    val fg by animateColorAsState(
-        when { live -> cs.onPrimary; busy -> cs.onTertiary; else -> cs.onPrimaryContainer }, label = "btn-fg"
-    )
-    val action = stringResource(
-        when (state) {
-            is ConnectionState.Disconnecting -> R.string.status_disconnecting
-            is ConnectionState.Connecting -> R.string.action_cancel
-            is ConnectionState.Connected -> R.string.action_disconnect
-            else -> R.string.action_connect
-        }
-    )
-    val tap = Modifier.clickable(enabled = state !is ConnectionState.Disconnecting, onClick = onTap)
-
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        when (style) {
-            ConnectStyle.HERO -> Box(
-                Modifier.size(204.dp).clip(CircleShape).background(fill.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(Modifier.size(168.dp).clip(CircleShape).background(fill).then(tap), Alignment.Center) {
-                    PowerGlyph(64.dp, fg, action)
-                }
-            }
-            ConnectStyle.RING -> {
-                val edge by animateColorAsState(
-                    when { live -> cs.primary; busy -> cs.tertiary; else -> cs.outline }, label = "btn-edge"
-                )
-                Box(
-                    Modifier.size(184.dp).clip(CircleShape).border(10.dp, edge, CircleShape).then(tap),
-                    contentAlignment = Alignment.Center
-                ) { PowerGlyph(64.dp, edge, action) }
-            }
-            ConnectStyle.ICON -> Box(
-                Modifier.size(112.dp).clip(RoundedCornerShape(36.dp)).background(fill).then(tap),
-                contentAlignment = Alignment.Center
-            ) { PowerGlyph(52.dp, fg, action) }
-            ConnectStyle.SWITCH -> Box(
-                Modifier.width(216.dp).height(112.dp).clip(CircleShape).background(fill).then(tap).padding(8.dp),
-                contentAlignment = if (live) Alignment.CenterEnd else Alignment.CenterStart
-            ) {
-                Box(Modifier.size(96.dp).clip(CircleShape).background(cs.surface), Alignment.Center) {
-                    PowerGlyph(40.dp, if (live) cs.primary else cs.onSurfaceVariant, action)
-                }
-            }
-            else -> Row(
-                (if (style == ConnectStyle.PILL) Modifier.width(280.dp).height(84.dp) else Modifier.fillMaxWidth().height(76.dp))
-                    .clip(RoundedCornerShape(if (style == ConnectStyle.PILL) 42.dp else 22.dp))
-                    .background(fill).then(tap),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PowerGlyph(if (style == ConnectStyle.PILL) 36.dp else 30.dp, fg, null)
-                Spacer(Modifier.width(10.dp))
-                Text(action, style = MaterialTheme.typography.titleLarge, color = fg, maxLines = 1)
-            }
-        }
-        if (live) {
-            Spacer(Modifier.height(10.dp))
-            UptimeText((state as ConnectionState.Connected).sinceMs, cs.onPrimaryContainer)
-        }
-    }
-}
-
-@Composable
-private fun PowerGlyph(size: androidx.compose.ui.unit.Dp, tint: Color, description: String?) {
-    Icon(Icons.Rounded.PowerSettingsNew, contentDescription = description, tint = tint, modifier = Modifier.size(size))
-}
-
-/** Spin speeds in degrees per second: one turn per 3.2 s while connecting, one per 24 s while connected. */
-private const val SPIN_BUSY_DPS = 112.5f
-private const val SPIN_LIVE_DPS = 15f
-
-/**
- * The blob's angle. The speed is animated and the angle is the running sum of speed x frame time, so going from
- * "connecting" to "connected" (or to idle) slows the spin down smoothly instead of restarting an animation from
- * zero, which is what jumped the old repeating transition when its duration changed.
- *
- * The frame loop exists only while [active], plus the short moment the speed needs to die away after it ends; an
- * idle button runs nothing, as before. The angle is State read from a graphicsLayer, so nothing recomposes.
- */
-@Composable
-private fun rememberBlobSpin(active: Boolean, busy: Boolean): State<Float> {
-    val angle = remember { mutableFloatStateOf(0f) }
-    val speed = animateFloatAsState(
-        when { !active -> 0f; busy -> SPIN_BUSY_DPS; else -> SPIN_LIVE_DPS },
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessVeryLow), label = "blob-speed"
-    )
-    LaunchedEffect(active) {
-        var last = withFrameNanos { it }
-        while (active || speed.value > 0.5f) {
-            val now = withFrameNanos { it }
-            angle.floatValue = (angle.floatValue + speed.value * (now - last) / 1_000_000_000f) % 360f
-            last = now
-        }
-    }
-    return angle
-}
-
-@Composable
-private fun ConnectBlob(state: ConnectionState, onTap: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val live = state is ConnectionState.Connected
-    val busy = state is ConnectionState.Connecting || state is ConnectionState.Disconnecting
-
-    // Every animated value below stays State and is read in the draw/layer phase (lambdas), never in composition:
-    // the home screen does not recompose while the button spins, breathes or is pressed.
-    val spin = rememberBlobSpin(active = busy || live, busy = busy)
-    val amplitude = animateFloatAsState(
-        when { busy -> 0.10f; live -> 0.075f; else -> 0.04f },
-        spring(dampingRatio = 0.6f, stiffness = 260f), label = "blob-amp"
-    )
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val squash = animateFloatAsState(if (pressed) 0.92f else 1f, spring(stiffness = 500f), label = "blob-squash")
-    val end = animateColorAsState(if (live || busy) cs.tertiary else cs.primary, label = "blob-end")
-    val tick = rememberTick()
-
-    val action = stringResource(
-        when (state) {
-            is ConnectionState.Disconnecting -> R.string.status_disconnecting
-            is ConnectionState.Connecting -> R.string.action_cancel
-            is ConnectionState.Connected -> R.string.action_disconnect
-            else -> R.string.action_connect
-        }
-    )
-    Box(
-        Modifier
-            .size(196.dp)
-            .graphicsLayer { scaleX = squash.value; scaleY = squash.value }
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = source, indication = null,
-                enabled = state !is ConnectionState.Disconnecting, onClick = { tick(); onTap() }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        CookieBlob(
-            Modifier.matchParentSize(),
-            startColor = cs.primary,
-            endColor = { end.value },
-            amplitude = { amplitude.value },
-            rotationDeg = { spin.value }
-        )
-        if (live) {
-            UptimeText((state as ConnectionState.Connected).sinceMs, cs.onPrimary)
-        } else {
-            Icon(
-                Icons.Rounded.PowerSettingsNew, contentDescription = action,
-                tint = cs.onPrimary, modifier = Modifier.size(64.dp)
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        ConnectControl(state, prefs.connectStyle, sizeOf(prefs.connectSize), onTap)
+        Spacer(Modifier.height(18.dp))
+        AnimatedContent(
+            targetState = statusRes(state),
+            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(140)) },
+            label = "home-status"
+        ) { res ->
+            Text(
+                stringResource(res), style = MaterialTheme.typography.headlineMedium, color = c.ink,
+                textAlign = TextAlign.Center, maxLines = 2
             )
         }
+        if (live) {
+            Spacer(Modifier.height(2.dp))
+            Uptime((state as ConnectionState.Connected).sinceMs)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(
+                when {
+                    state is ConnectionState.Disconnecting -> R.string.hint_disconnecting
+                    busy -> R.string.hint_busy
+                    live && config.mode == ConnectionMode.VPN -> R.string.hint_live_vpn
+                    live -> R.string.hint_live_proxy
+                    else -> R.string.hint_idle
+                }
+            ),
+            style = MaterialTheme.typography.bodyMedium, color = c.inkSub, textAlign = TextAlign.Center
+        )
+        if (live) {
+            Spacer(Modifier.height(14.dp))
+            ExitIpChip(onClick = onOpenExit)
+        }
+        if (busy) {
+            Spacer(Modifier.height(16.dp))
+            MadProgress(Modifier.width(140.dp))
+        }
     }
 }
 
+/** Time connected. Ticks once a second, only while the screen is showing. */
 @Composable
-private fun UptimeText(sinceMs: Long, color: Color) {
+private fun Uptime(sinceMs: Long) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val foreground by rememberIsForeground()
     LaunchedEffect(sinceMs, foreground) {
@@ -468,143 +332,115 @@ private fun UptimeText(sinceMs: Long, color: Color) {
     val t = ((now - sinceMs) / 1000).coerceAtLeast(0)
     Text(
         ltr(String.format(Locale.US, "%02d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60)),
-        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-        color = color
+        style = MaterialTheme.typography.titleMedium.tabular(), color = Mad.colors.inkSub
     )
 }
 
-// ---------------------------------------------------------------------- error
-
 @Composable
-private fun ErrorCard(message: String, onRetry: () -> Unit, onStop: () -> Unit, onLog: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(44.dp),
-        color = cs.errorContainer,
-        contentColor = cs.onErrorContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(Modifier.size(84.dp).clip(CircleShape).background(cs.error), contentAlignment = Alignment.Center) {
-                Text("!", style = MaterialTheme.typography.displaySmall, color = cs.onError)
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(stringResource(R.string.status_error), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-            // The real reason (engine exit reason, timeout, missing library ...), selectable so it can be copied.
-            SelectionContainer {
-                Text(
-                    ltr(message),
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    color = cs.onErrorContainer.copy(alpha = 0.9f),
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
-                FilledTonalButton(onClick = onStop) { Text(stringResource(R.string.action_stop)) }
-            }
-            TextButton(onClick = onLog) { Text(stringResource(R.string.action_open_log)) }
+private fun ErrorStage(message: String, onRetry: () -> Unit, onStop: () -> Unit, onLog: () -> Unit) {
+    val c = Mad.colors
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(84.dp).clip(Mad.metrics.shape(28.dp)).background(c.danger.copy(alpha = if (c.dark) 0.20f else 0.12f)),
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Rounded.ErrorOutline, null, tint = c.danger, modifier = Modifier.size(42.dp)) }
+        Spacer(Modifier.height(16.dp))
+        Text(stringResource(R.string.status_error), style = MaterialTheme.typography.headlineSmall, color = c.ink, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        // The real reason (engine exit reason, timeout, missing library ...), selectable so it can be copied.
+        SelectionContainer {
+            Text(
+                ltr(message), style = MaterialTheme.typography.bodyMedium, color = c.inkSub, textAlign = TextAlign.Center,
+                maxLines = 6, overflow = TextOverflow.Ellipsis
+            )
         }
+        Spacer(Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            MadButton(stringResource(R.string.action_retry), onRetry, Modifier.weight(1f))
+            MadButton(stringResource(R.string.action_stop), onStop, Modifier.weight(1f), kind = MadButtonKind.Tinted)
+        }
+        MadButton(stringResource(R.string.action_open_log), onLog, kind = MadButtonKind.Plain)
     }
 }
 
-// ---------------------------------------------------------------------- chips
+// --------------------------------------------------------------------------------------------------- details
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * What the connection is using, one row each. The protocol shown is the one REALLY running: after a fallback
+ * (Gool, then the HTTP/2 carrier, then classic Gool) it differs from the setting, and a classic Gool exit is a plain
+ * WARP address. Each row opens the tab where its value is changed.
+ */
 @Composable
-private fun FactChips(config: EngineConfig, running: EngineConfig?) {
+private fun Details(
+    config: EngineConfig, running: EngineConfig?,
+    onOpenRoute: () -> Unit, onOpenDns: () -> Unit, onOpenAdvanced: () -> Unit
+) {
+    val shown = running ?: config
     val dnsName = DnsPresets.matching(config.dnsResolvers)?.name
         ?: if (config.dnsResolvers.isEmpty()) stringResource(R.string.dns_default)
         else stringResource(R.string.dns_custom_count, config.dnsResolvers.size)
-    FlowRow(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // The protocol that is REALLY running: after a fallback (Gool -> HTTP/2 carrier -> classic Gool)
-        // it differs from the setting, and a classic Gool exit is a plain WARP (Iranian) address.
-        val shown = running ?: config
+    val fellBack = running != null && running.protocol != config.protocol
+    val exit = when (config.effectiveChain) {
+        PrivacyChain.NONE -> stringResource(R.string.profile_direct)
+        PrivacyChain.PSIPHON -> "Psiphon" + (Chain.normalizeRegion(config.psiphonRegion)?.let { ", ${countryName(it)}" } ?: "")
+        PrivacyChain.TOR -> "Tor"
+        PrivacyChain.SINGBOX -> "sing-box"
+    }
+    MadGroup(header = stringResource(R.string.home_conn_header)) {
         if (config.engineKind == EngineKind.FIREFOX) {
-            Chip(stringResource(R.string.fx_chip))
+            MadRow(stringResource(R.string.home_row_engine), value = stringResource(R.string.fx_chip))
         } else {
-            Chip(protocolShort(shown.protocol))
-            if (running != null && shown.protocol == Protocol.GOOL && shown.masqueHttp2) Chip("HTTP/2")
-            if (running != null && running.protocol != config.protocol) Chip(stringResource(R.string.chip_fallback))
-        }
-        Chip("DNS · $dnsName")
-        if (config.mode == ConnectionMode.VPN) Chip("MTU ${config.effectiveMtu}")
-        if (config.exitLoc != null && config.engineKind == EngineKind.WARP) Chip(stringResource(R.string.chip_exit_guard))
-        when (config.effectiveChain) {
-            PrivacyChain.PSIPHON -> Chip(
-                "Psiphon" + (Chain.normalizeRegion(config.psiphonRegion)?.let { " · $it" } ?: "")
+            val protocol = protocolShort(shown.protocol) +
+                if (running != null && shown.protocol == Protocol.GOOL && shown.masqueHttp2) ", HTTP/2" else ""
+            MadRow(
+                stringResource(R.string.sec_protocol), value = protocol, onClick = onOpenRoute,
+                trailing = if (fellBack) ({ MadTag(stringResource(R.string.chip_fallback), tone = MadTone.Warn) }) else null
             )
-            PrivacyChain.TOR -> Chip("Tor")
-            PrivacyChain.SINGBOX -> Chip("sing-box")
-            PrivacyChain.NONE -> Unit
+        }
+        MadDivider()
+        MadRow(
+            stringResource(R.string.home_row_exit), value = exit, onClick = onOpenRoute,
+            trailing = if (config.exitLoc != null && config.engineKind == EngineKind.WARP) ({ MadTag(stringResource(R.string.chip_exit_guard)) }) else null
+        )
+        MadDivider()
+        MadRow(stringResource(R.string.home_row_dns), value = dnsName, onClick = onOpenDns)
+        if (config.mode == ConnectionMode.VPN) {
+            MadDivider()
+            MadRow(stringResource(R.string.home_row_mtu), value = ltr(config.effectiveMtu.toString()), onClick = onOpenAdvanced)
         }
     }
 }
 
 @Composable
-private fun Chip(text: String) {
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Text(
-            text,
-            Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun ProxyAddressPill(port: Int, visible: Boolean) {
+private fun ProxyAddress(port: Int, visible: Boolean) {
     if (!visible) return
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val address = "${TunnelConfig.SOCKS_HOST}:$port"
     val copied = stringResource(R.string.copied)
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Surface(
+    MadGroup {
+        MadRow(
+            stringResource(R.string.proxy_address_label, ltr(address)),
             onClick = {
                 clipboard.setText(AnnotatedString(address))
                 Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
             },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
-        ) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.proxy_address_label, ltr(address)),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+            chevron = false,
+            trailing = { Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(18.dp), tint = Mad.colors.inkSub) }
+        )
     }
 }
 
-// ---------------------------------------------------------------------- stats
+// ----------------------------------------------------------------------------------------------------- stats
 
-/** The counters are cumulative, so a slower poll only changes how often the tiles refresh, not their accuracy. */
+/** The counters are cumulative, so a slower poll only changes how often the numbers refresh, not their accuracy. */
 private const val TRAFFIC_POLL_MS = 2_500L
 
 private data class Traffic(val downBps: Long = 0, val upBps: Long = 0, val totalDown: Long = 0, val totalUp: Long = 0)
 
 /**
- * Live throughput from hev-socks5-tunnel's own counters. Direction mapping
- * (stats[1] = bytes uploaded by apps, stats[3] = bytes downloaded) follows the
- * reference app's field-tested fix. Polled every 2.5 s ONLY while connected
+ * Live throughput from hev-socks5-tunnel's own counters. Direction mapping (stats[1] = bytes uploaded by apps,
+ * stats[3] = bytes downloaded) follows the reference app's field-tested fix. Polled every 2.5 s ONLY while connected
  * and on screen, so it costs nothing in the background.
  */
 @Composable
@@ -636,53 +472,39 @@ private fun rememberTraffic(active: Boolean): State<Traffic> {
     return state
 }
 
+/** Download and upload in one panel, split by a hairline: the rate large, the running total small under it. */
 @Composable
-private fun TrafficTiles(active: Boolean) {
+private fun TrafficPanel(active: Boolean) {
     val traffic by rememberTraffic(active)
-    val cs = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        StatTile(
-            Icons.Rounded.ArrowDownward, stringResource(R.string.stat_download),
-            traffic.downBps, traffic.totalDown, active, cs.tertiaryContainer, cs.onTertiaryContainer,
-            RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomEnd = 8.dp, bottomStart = 30.dp),
-            Modifier.weight(1f).fillMaxHeight()
-        )
-        StatTile(
-            Icons.Rounded.ArrowUpward, stringResource(R.string.stat_upload),
-            traffic.upBps, traffic.totalUp, active, cs.primaryContainer, cs.onPrimaryContainer,
-            RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 30.dp),
-            Modifier.weight(1f).fillMaxHeight()
-        )
+    val c = Mad.colors
+    MadCard {
+        Row(Modifier.fillMaxWidth()) {
+            Stat(Icons.Rounded.ArrowDownward, stringResource(R.string.stat_download), traffic.downBps, traffic.totalDown, active, c.accent, Modifier.weight(1f))
+            Box(Modifier.width(0.75.dp).height(72.dp).align(Alignment.CenterVertically).background(c.line))
+            Stat(Icons.Rounded.ArrowUpward, stringResource(R.string.stat_upload), traffic.upBps, traffic.totalUp, active, c.accent2, Modifier.weight(1f))
+        }
     }
 }
 
 @Composable
-private fun StatTile(
-    icon: ImageVector, label: String, bps: Long, total: Long, active: Boolean,
-    badge: Color, onBadge: Color, shape: RoundedCornerShape, modifier: Modifier
-) {
-    val cs = MaterialTheme.colorScheme
+private fun Stat(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, bps: Long, total: Long, active: Boolean, tint: Color, modifier: Modifier) {
+    val c = Mad.colors
     val (value, unit) = formatRate(if (active) bps else 0L)
-    Surface(shape = shape, color = cs.surfaceContainerHigh, modifier = modifier) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(badge), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = onBadge, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(label, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1)
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        ltr(value), style = MaterialTheme.typography.titleLarge,
-                        color = if (active && bps > 0) cs.onSurface else cs.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text(ltr(unit), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 3.dp))
-                }
-                Text(ltr(formatBytes(if (active) total else 0L)), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-            }
+    Column(modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.bodySmall, color = c.inkSub, maxLines = 1)
         }
+        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 4.dp)) {
+            Text(
+                ltr(value), style = MaterialTheme.typography.headlineSmall.tabular(),
+                color = if (active && bps > 0) c.ink else c.inkSub
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(ltr(unit), style = MaterialTheme.typography.labelMedium, color = c.inkSub, modifier = Modifier.padding(bottom = 4.dp))
+        }
+        Text(ltr(formatBytes(if (active) total else 0L)), style = MaterialTheme.typography.bodySmall.tabular(), color = c.inkFaint)
     }
 }
 

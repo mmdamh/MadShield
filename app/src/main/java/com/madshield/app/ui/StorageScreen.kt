@@ -1,12 +1,20 @@
 package com.madshield.app.ui
 
 import android.widget.Toast
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -18,7 +26,19 @@ import com.madshield.app.core.ConnectionState
 import com.madshield.app.core.StorageCleaner
 import com.madshield.app.core.StoragePrefs
 import com.madshield.app.core.StorageReport
-import com.madshield.app.ui.components.*
+import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadChips
+import com.madshield.app.ui.components.MadDivider
+import com.madshield.app.ui.components.MadGroup
+import com.madshield.app.ui.components.MadNotice
+import com.madshield.app.ui.components.MadPad
+import com.madshield.app.ui.components.MadRow
+import com.madshield.app.ui.components.MadScreen
+import com.madshield.app.ui.components.MadSeg
+import com.madshield.app.ui.components.MadSwitchRow
+import com.madshield.app.ui.components.followLayout
+import com.madshield.app.ui.theme.Mad
+import com.madshield.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,67 +64,75 @@ fun StorageScreen(prefs: StoragePrefs, onUpdate: ((StoragePrefs) -> StoragePrefs
         }
     }
 
-    Scaffold(topBar = { BackTopBar(stringResource(R.string.storage_title), onBack) }) { padding ->
-        Column(
-            Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            val r = report
-            SectionCard(stringResource(R.string.storage_used)) {
-                Text(formatBytes(r?.total ?: 0L), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(8.dp))
-                if (r != null) {
-                    Line(stringResource(R.string.storage_rules), r.rules)
-                    Line(stringResource(R.string.storage_engine), r.engine)
-                    Line(stringResource(R.string.storage_cache), r.cache)
-                    Line(stringResource(R.string.storage_settings), r.settings)
-                }
-            }
-            SectionCard(stringResource(R.string.storage_auto_title)) {
-                SwitchRow(
-                    stringResource(R.string.storage_auto), stringResource(R.string.storage_auto_sub),
-                    prefs.autoClean, { v -> onUpdate { it.copy(autoClean = v) } }
-                )
-                Text(stringResource(R.string.storage_older_than), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(4.dp))
-                ChoiceChips(
-                    StoragePrefs.CHOICES.map { stringResource(R.string.storage_days, it) to it }, prefs.maxAgeDays
-                ) { d -> onUpdate { it.copy(maxAgeDays = d) } }
-                SwitchRow(
-                    stringResource(R.string.storage_keep_engine), stringResource(R.string.storage_keep_engine_sub),
-                    prefs.keepEngineData, { v -> onUpdate { it.copy(keepEngineData = v) } }
-                )
-                HelperText(
-                    if (prefs.lastCleanMs > 0L)
-                        stringResource(R.string.storage_last, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(prefs.lastCleanMs)))
-                    else stringResource(R.string.storage_never)
+    MadScreen(title = stringResource(R.string.storage_title), onBack = onBack) {
+        val r = report
+        MadGroup(header = stringResource(R.string.storage_used)) {
+            MadPad {
+                Text(
+                    formatBytes(r?.total ?: 0L),
+                    style = MaterialTheme.typography.headlineLarge.tabular(), color = Mad.colors.ink
                 )
             }
-            Button(
-                onClick = {
-                    busy = true
-                    scope.launch {
-                        val freed = withContext(Dispatchers.IO) {
-                            StorageCleaner.clean(ctx.filesDir, ctx.cacheDir, CleanPolicy(0, prefs.keepEngineData), System.currentTimeMillis())
-                        }
-                        busy = false
-                        tick++
-                        Toast.makeText(ctx, ctx.getString(R.string.storage_cleaned, formatBytes(freed)), Toast.LENGTH_SHORT).show()
-                    }
-                },
-                enabled = idle && !busy, modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(R.string.storage_clean_now)) }
-            if (!idle) HelperText(stringResource(R.string.storage_disconnect_first))
-            HelperText(stringResource(R.string.storage_safe))
-            Spacer(Modifier.height(24.dp))
+            if (r != null) {
+                MadDivider()
+                MadRow(stringResource(R.string.storage_rules), value = formatBytes(r.rules), chevron = false)
+                MadDivider()
+                MadRow(stringResource(R.string.storage_engine), value = formatBytes(r.engine), chevron = false)
+                MadDivider()
+                MadRow(stringResource(R.string.storage_cache), value = formatBytes(r.cache), chevron = false)
+                MadDivider()
+                MadRow(stringResource(R.string.storage_settings), value = formatBytes(r.settings), chevron = false)
+            }
         }
-    }
-}
 
-@Composable
-private fun Line(label: String, bytes: Long) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(formatBytes(bytes), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        MadGroup(
+            header = stringResource(R.string.storage_auto_title),
+            footer = if (prefs.lastCleanMs > 0L)
+                stringResource(R.string.storage_last, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(prefs.lastCleanMs)))
+            else stringResource(R.string.storage_never)
+        ) {
+            MadSwitchRow(
+                stringResource(R.string.storage_auto), prefs.autoClean, { v -> onUpdate { it.copy(autoClean = v) } },
+                subtitle = stringResource(R.string.storage_auto_sub)
+            )
+            MadDivider()
+            MadPad {
+                Text(
+                    stringResource(R.string.storage_older_than),
+                    style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+                MadChips(
+                    StoragePrefs.CHOICES.map { MadSeg(it, stringResource(R.string.storage_days, it)) }, prefs.maxAgeDays,
+                    { d -> onUpdate { it.copy(maxAgeDays = d) } }
+                )
+            }
+            MadDivider()
+            MadSwitchRow(
+                stringResource(R.string.storage_keep_engine), prefs.keepEngineData, { v -> onUpdate { it.copy(keepEngineData = v) } },
+                subtitle = stringResource(R.string.storage_keep_engine_sub)
+            )
+        }
+
+        MadGroup(footer = stringResource(R.string.storage_safe)) {
+            MadPad {
+                if (!idle) MadNotice(stringResource(R.string.storage_disconnect_first), Modifier.padding(bottom = 12.dp))
+                MadButton(
+                    stringResource(R.string.storage_clean_now),
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            val freed = withContext(Dispatchers.IO) {
+                                StorageCleaner.clean(ctx.filesDir, ctx.cacheDir, CleanPolicy(0, prefs.keepEngineData), System.currentTimeMillis())
+                            }
+                            busy = false
+                            tick++
+                            Toast.makeText(ctx, ctx.getString(R.string.storage_cleaned, formatBytes(freed)), Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    enabled = idle && !busy, modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }

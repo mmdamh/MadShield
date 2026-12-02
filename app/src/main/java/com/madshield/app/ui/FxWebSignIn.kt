@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -47,6 +47,13 @@ import com.madshield.app.core.FxClient
 import com.madshield.app.core.FxStep
 import com.madshield.app.core.FxWebChannel
 import com.madshield.app.core.MiniJson
+import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadButtonKind
+import com.madshield.app.ui.components.MadIconButton
+import com.madshield.app.ui.components.MadNotice
+import com.madshield.app.ui.components.MadProgress
+import com.madshield.app.ui.components.MadTone
+import com.madshield.app.ui.theme.Mad
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -164,34 +171,41 @@ fun FxWebSignInDialog(client: () -> FxClient, onDone: () -> Unit, onClose: () ->
         }
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Surface(Modifier.fillMaxSize(), color = Mad.colors.bg) {
             BackHandler { if (webView?.canGoBack() == true) webView?.goBack() else onClose() } // inside: the dialog has its own back handling
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.fx_web_close)) }
-                    Text(stringResource(R.string.fx_web_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { webView?.reload() }, enabled = !finishing) {
-                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.fx_web_reload))
-                    }
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    MadIconButton(Icons.Rounded.Close, stringResource(R.string.fx_web_close), onClose)
+                    Text(
+                        stringResource(R.string.fx_web_title), style = MaterialTheme.typography.titleMedium, color = Mad.colors.ink,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                    )
+                    MadIconButton(Icons.Rounded.Refresh, stringResource(R.string.fx_web_reload), { webView?.reload() }, enabled = !finishing)
                 }
                 if (finishing || progress < 100) {
-                    if (finishing) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                    if (finishing) MadProgress(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                    else LinearProgressIndicator(
+                        progress = { progress / 100f },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(4.dp).clip(CircleShape),
+                        color = Mad.colors.accent, trackColor = Mad.colors.accentSoft
+                    )
                 }
                 val note = when {
                     waitingConfirm -> stringResource(R.string.fx_web_confirm)
                     finishing -> stringResource(R.string.fx_web_finishing)
                     else -> stringResource(R.string.fx_web_waiting)
                 }
-                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                Text(
+                    note, style = MaterialTheme.typography.bodySmall, color = Mad.colors.inkSub,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
                 error?.let { e ->
-                    Text(stringResource(R.string.fx_web_failed, e), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                    MadNotice(stringResource(R.string.fx_web_failed, e), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), tone = MadTone.Danger)
                     login?.let { l ->
-                        FilledTonalButton(onClick = { follow(l) }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Text(stringResource(R.string.fx_web_retry))
-                        }
+                        MadButton(
+                            stringResource(R.string.fx_web_retry), onClick = { follow(l) }, kind = MadButtonKind.Tinted,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
                     }
                 }
                 AndroidView(

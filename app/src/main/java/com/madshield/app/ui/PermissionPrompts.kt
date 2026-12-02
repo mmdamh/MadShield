@@ -5,13 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import androidx.core.app.NotificationManagerCompat
 import com.madshield.app.R
+import com.madshield.app.ui.components.MadDialog
 
 /** The two things the app asks the phone for: showing its notification, and not being put to sleep. */
 enum class PermKind { NOTIFICATIONS, BATTERY }
@@ -41,15 +39,13 @@ object Perms {
 /** Our own short explanation before the system asks, so the system dialog is not a surprise. */
 @Composable
 fun PermissionDialog(kind: PermKind, onAllow: () -> Unit, onLater: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onLater,
-        title = {
-            Text(stringResource(if (kind == PermKind.NOTIFICATIONS) R.string.perm_notif_title else R.string.perm_battery_title))
-        },
-        text = {
-            Text(stringResource(if (kind == PermKind.NOTIFICATIONS) R.string.perm_notif_body else R.string.perm_battery_body))
-        },
-        confirmButton = { TextButton(onClick = onAllow) { Text(stringResource(R.string.perm_allow)) } },
-        dismissButton = { TextButton(onClick = onLater) { Text(stringResource(R.string.perm_later)) } }
+    MadDialog(
+        onDismiss = onLater,
+        title = stringResource(if (kind == PermKind.NOTIFICATIONS) R.string.perm_notif_title else R.string.perm_battery_title),
+        message = stringResource(if (kind == PermKind.NOTIFICATIONS) R.string.perm_notif_body else R.string.perm_battery_body),
+        confirmText = stringResource(R.string.perm_allow),
+        onConfirm = onAllow,
+        dismissText = stringResource(R.string.perm_later),
+        onDismissClick = onLater
     )
 }

@@ -3,16 +3,24 @@ package com.madshield.app.ui
 import android.content.Intent
 import android.os.SystemClock
 import android.widget.Toast
-import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -23,12 +31,21 @@ import androidx.compose.ui.unit.dp
 import com.madshield.app.BuildConfig
 import com.madshield.app.R
 import com.madshield.app.core.*
-import com.madshield.app.ui.components.BackTopBar
-import com.madshield.app.ui.components.HelperText
+import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadDivider
+import com.madshield.app.ui.components.MadGroup
+import com.madshield.app.ui.components.MadIconButton
+import com.madshield.app.ui.components.MadPad
+import com.madshield.app.ui.components.MadProgress
+import com.madshield.app.ui.components.MadRow
+import com.madshield.app.ui.components.MadScreen
+import com.madshield.app.ui.components.MadSwitchRow
+import com.madshield.app.ui.components.MadTag
+import com.madshield.app.ui.components.MadTone
 import com.madshield.app.ui.components.MonoFamily
-import com.madshield.app.ui.components.SectionCard
-import com.madshield.app.ui.components.SwitchRow
+import com.madshield.app.ui.components.followLayout
 import com.madshield.app.ui.components.rememberIsForeground
+import com.madshield.app.ui.theme.Mad
 import com.madshield.app.util.LogRedactor
 import com.madshield.app.util.RingLogBuffer
 import kotlinx.coroutines.Dispatchers
@@ -164,137 +181,139 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
     )
 
     val copiedText = stringResource(R.string.copied)
-    Scaffold(topBar = {
-        BackTopBar(stringResource(R.string.diag_title), onBack, actions = {
-            IconButton(onClick = {
+    MadScreen(
+        title = stringResource(R.string.diag_title),
+        onBack = onBack,
+        actions = {
+            MadIconButton(Icons.Rounded.ContentCopy, stringResource(R.string.action_copy), {
                 clipboard.setText(AnnotatedString(reportText()))
                 Toast.makeText(ctx, copiedText, Toast.LENGTH_SHORT).show()
-            }) { Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.action_copy)) }
-            IconButton(onClick = {
+            })
+            MadIconButton(Icons.Rounded.Share, stringResource(R.string.diag_share), {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, reportText())
                 ctx.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }) { Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.diag_share)) }
-        })
-    }) { padding ->
-        Column(
-            Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // ------------------------------------------------------------ findings
-            SectionCard(stringResource(R.string.diag_sec_findings)) {
-                if (findings.isEmpty()) {
-                    Text(stringResource(R.string.diag_not_connected), style = MaterialTheme.typography.bodyMedium)
-                }
-                findings.forEach { FindingCard(it) }
-                HelperText(stringResource(R.string.diag_probable_note))
+            })
+        }
+    ) {
+        // ------------------------------------------------------------ findings
+        MadGroup(header = stringResource(R.string.diag_sec_findings), footer = stringResource(R.string.diag_probable_note)) {
+            if (findings.isEmpty()) {
+                MadPad { Note(stringResource(R.string.diag_not_connected)) }
             }
+            findings.forEachIndexed { i, f ->
+                if (i > 0) MadDivider()
+                FindingRow(f)
+            }
+        }
 
-            // ------------------------------------------------------------ overview
-            SectionCard(stringResource(R.string.diag_sec_overview)) {
-                StatLine(stringResource(R.string.diag_state), stateLabel(kind))
-                StatLine(
-                    stringResource(R.string.diag_since),
-                    if (stats.stateSinceMs > 0) durationText(((now - stats.stateSinceMs) / 1000).coerceAtLeast(0)) else "-"
-                )
-                StatLine(stringResource(R.string.diag_retries), "${stats.retries}")
-                StatLine(stringResource(R.string.diag_errors), "${stats.errors}")
-                StatLine(stringResource(R.string.diag_reconnects10), "${stats.reconnectsWithin(now)}")
-                StatLine(
-                    stringResource(R.string.diag_integrity),
-                    when (val r = EngineProcessManager.cachedIntegrity) {
+        // ------------------------------------------------------------ overview
+        MadGroup(header = stringResource(R.string.diag_sec_overview)) {
+            Stats(
+                listOf(
+                    stringResource(R.string.diag_state) to stateLabel(kind),
+                    stringResource(R.string.diag_since) to
+                        (if (stats.stateSinceMs > 0) durationText(((now - stats.stateSinceMs) / 1000).coerceAtLeast(0)) else "-"),
+                    stringResource(R.string.diag_retries) to "${stats.retries}",
+                    stringResource(R.string.diag_errors) to "${stats.errors}",
+                    stringResource(R.string.diag_reconnects10) to "${stats.reconnectsWithin(now)}",
+                    stringResource(R.string.diag_integrity) to when (val r = EngineProcessManager.cachedIntegrity) {
                         null -> stringResource(R.string.diag_integrity_unchecked)
                         else -> if (r.ok) stringResource(R.string.diag_integrity_ok) else stringResource(R.string.diag_integrity_bad)
                     }
                 )
-            }
+            )
+        }
 
-            // ------------------------------------------------------------ tunnel engine (update24)
-            SectionCard(stringResource(R.string.diag_sec_tunengine)) {
-                val activeEngine = DiagnosticsHub.tunEngineId?.invoke()
-                StatLine(
-                    stringResource(R.string.diag_tunengine_setting),
-                    stringResource(if (config.tunEngine == TunEngineId.HEV) R.string.tunengine_hev else R.string.tunengine_singbox)
-                )
-                StatLine(
-                    stringResource(R.string.diag_tunengine_active),
-                    when (activeEngine) {
+        // ------------------------------------------------------------ tunnel engine (update24)
+        MadGroup(header = stringResource(R.string.diag_sec_tunengine)) {
+            val activeEngine = DiagnosticsHub.tunEngineId?.invoke()
+            Stats(
+                listOf(
+                    stringResource(R.string.diag_tunengine_setting) to
+                        stringResource(if (config.tunEngine == TunEngineId.HEV) R.string.tunengine_hev else R.string.tunengine_singbox),
+                    stringResource(R.string.diag_tunengine_active) to when (activeEngine) {
                         null -> stringResource(R.string.diag_tunengine_none)
                         TunEngineId.HEV -> stringResource(R.string.tunengine_hev)
                         TunEngineId.SINGBOX_TUN -> stringResource(R.string.tunengine_singbox)
                     }
                 )
-            }
+            )
+        }
 
-            // ------------------------------------------------------------ UDP
-            SectionCard(stringResource(R.string.diag_sec_udp)) {
-                StatLine(
-                    stringResource(R.string.diag_udp_setting),
-                    stringResource(if (config.udpEffective) R.string.diag_udp_enabled else R.string.diag_udp_disabled)
-                )
-                if (udpState == null) {
-                    HelperText(stringResource(R.string.diag_udp_not_connected))
-                } else {
-                    StatLine(stringResource(R.string.diag_udp_effect), stringResource(udpStateText(udpState)))
+        // ------------------------------------------------------------ UDP
+        MadGroup(header = stringResource(R.string.diag_sec_udp)) {
+            val rows = buildList {
+                add(stringResource(R.string.diag_udp_setting) to stringResource(if (config.udpEffective) R.string.diag_udp_enabled else R.string.diag_udp_disabled))
+                if (udpState != null) {
+                    add(stringResource(R.string.diag_udp_effect) to stringResource(udpStateText(udpState)))
                     val u = udpView?.stats
                     if (u != null) {
-                        StatLine(stringResource(R.string.diag_udp_active), "${u.active}")
-                        StatLine(stringResource(R.string.diag_udp_refused), "${u.refusedAssociations}")
-                        StatLine(stringResource(R.string.diag_udp_dropped), "${u.droppedTotal}")
-                        if (u.droppedTotal > 0) {
-                            HelperText(
-                                stringResource(
-                                    R.string.diag_udp_dropped_detail,
-                                    u.droppedBlocked, u.droppedGuard, u.droppedBadPacket, u.droppedNoUpstream + u.droppedResolve, u.droppedFull
-                                )
+                        add(stringResource(R.string.diag_udp_active) to "${u.active}")
+                        add(stringResource(R.string.diag_udp_refused) to "${u.refusedAssociations}")
+                        add(stringResource(R.string.diag_udp_dropped) to "${u.droppedTotal}")
+                    }
+                }
+            }
+            Stats(rows)
+            val u = udpView?.stats
+            when {
+                udpState == null -> { MadDivider(); MadPad { Note(stringResource(R.string.diag_udp_not_connected)) } }
+                u == null -> { MadDivider(); MadPad { Note(stringResource(R.string.diag_udp_no_counters)) } }
+                u.droppedTotal > 0 -> {
+                    MadDivider()
+                    MadPad {
+                        Note(
+                            stringResource(
+                                R.string.diag_udp_dropped_detail,
+                                u.droppedBlocked, u.droppedGuard, u.droppedBadPacket, u.droppedNoUpstream + u.droppedResolve, u.droppedFull
                             )
-                        }
-                    } else {
-                        HelperText(stringResource(R.string.diag_udp_no_counters))
+                        )
                     }
                 }
             }
+        }
 
-            // ------------------------------------------------------------ stability
-            SectionCard(stringResource(R.string.diag_sec_stability)) {
-                if (stabilityLines.isEmpty()) {
-                    HelperText(stringResource(R.string.diag_stability_none))
-                } else {
-                    stabilityLines.forEach { line ->
-                        val i = line.lastIndexOf(": ")
-                        if (i > 0 && i + 2 < line.length) StatLine(line.substring(0, i), line.substring(i + 2))
-                        else HelperText(line)
-                    }
-                    HelperText(stringResource(R.string.diag_stability_note))
+        // ------------------------------------------------------------ stability
+        MadGroup(header = stringResource(R.string.diag_sec_stability), footer = if (stabilityLines.isEmpty()) null else stringResource(R.string.diag_stability_note)) {
+            if (stabilityLines.isEmpty()) {
+                MadPad { Note(stringResource(R.string.diag_stability_none)) }
+            } else {
+                stabilityLines.forEachIndexed { i, line ->
+                    if (i > 0) MadDivider()
+                    val k = line.lastIndexOf(": ")
+                    if (k > 0 && k + 2 < line.length) MadRow(line.substring(0, k), value = ltr(line.substring(k + 2)), chevron = false)
+                    else MadPad { Note(line) }
                 }
             }
+        }
 
-            // ------------------------------------------------------------ live usage
-            SectionCard(stringResource(R.string.diag_sec_usage)) {
-                SwitchRow(stringResource(R.string.diag_live), stringResource(R.string.diag_live_sub), live, { live = it })
-                val r = rates
-                if (live && r == null) HelperText(stringResource(R.string.diag_measuring))
-                if (r != null) {
-                    StatLine(
-                        stringResource(R.string.diag_cpu_engine),
-                        r.engineCpuPercent?.let { String.format(Locale.US, "%.0f%%", it) } ?: "-"
-                    )
-                    StatLine(stringResource(R.string.diag_cpu_app), String.format(Locale.US, "%.0f%%", r.appCpuPercent ?: 0.0))
+        // ------------------------------------------------------------ live usage
+        MadGroup(header = stringResource(R.string.diag_sec_usage), footer = if (rates != null) stringResource(R.string.diag_cpu_note) else null) {
+            MadSwitchRow(stringResource(R.string.diag_live), live, { live = it }, subtitle = stringResource(R.string.diag_live_sub))
+            val r = rates
+            if (live && r == null) { MadDivider(); MadPad { Note(stringResource(R.string.diag_measuring)) } }
+            if (r != null) {
+                MadDivider()
+                val rows = buildList {
+                    add(stringResource(R.string.diag_cpu_engine) to (r.engineCpuPercent?.let { String.format(Locale.US, "%.0f%%", it) } ?: "-"))
+                    add(stringResource(R.string.diag_cpu_app) to String.format(Locale.US, "%.0f%%", r.appCpuPercent ?: 0.0))
                     if (r.throughputKnown) {
-                        StatLine(stringResource(R.string.stat_download), Diagnosis.formatRate(r.downBps))
-                        StatLine(stringResource(R.string.stat_upload), Diagnosis.formatRate(r.upBps))
-                    } else {
-                        HelperText(stringResource(R.string.diag_no_throughput))
+                        add(stringResource(R.string.stat_download) to Diagnosis.formatRate(r.downBps))
+                        add(stringResource(R.string.stat_upload) to Diagnosis.formatRate(r.upBps))
                     }
-                    HelperText(stringResource(R.string.diag_cpu_note))
                 }
+                Stats(rows)
+                if (!r.throughputKnown) { MadDivider(); MadPad { Note(stringResource(R.string.diag_no_throughput)) } }
             }
+        }
 
-            // ------------------------------------------------------------ on-demand tests
-            SectionCard(stringResource(R.string.diag_sec_tests)) {
-                HelperText(stringResource(R.string.diag_tests_sub))
-                Spacer(Modifier.height(6.dp))
-                Button(
-                    enabled = !testing && kind == StateKind.CONNECTED,
+        // ------------------------------------------------------------ on-demand tests
+        MadGroup(header = stringResource(R.string.diag_sec_tests), footer = if (kind != StateKind.CONNECTED) stringResource(R.string.diag_tests_need_connection) else null) {
+            MadPad {
+                Note(stringResource(R.string.diag_tests_sub))
+                MadButton(
+                    stringResource(if (testing) R.string.diag_testing else R.string.diag_run_tests),
+                    enabled = !testing && kind == StateKind.CONNECTED, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     onClick = {
                         scope.launch {
                             testing = true
@@ -322,37 +341,45 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
                             testing = false
                         }
                     }
-                ) { Text(stringResource(if (testing) R.string.diag_testing else R.string.diag_run_tests)) }
-                if (kind != StateKind.CONNECTED) HelperText(stringResource(R.string.diag_tests_need_connection))
-                ProbeLine(R.string.diag_probe_socks, probes.socksAnswers)
-                ProbeLine(R.string.diag_probe_tunnel_ip, probes.tunnelByIp)
-                ProbeLine(R.string.diag_probe_tunnel_name, probes.tunnelByName)
-                ProbeLine(R.string.diag_probe_direct, probes.directByIp)
+                )
+                if (testing) MadProgress(Modifier.fillMaxWidth().padding(top = 12.dp))
             }
+            MadDivider()
+            ProbeRows(
+                listOf(
+                    R.string.diag_probe_socks to probes.socksAnswers,
+                    R.string.diag_probe_tunnel_ip to probes.tunnelByIp,
+                    R.string.diag_probe_tunnel_name to probes.tunnelByName,
+                    R.string.diag_probe_direct to probes.directByIp
+                )
+            )
+        }
 
-            // ------------------------------------------------------------ last unexpected stop
-            lastExit?.let { exit ->
-                SectionCard(stringResource(R.string.diag_sec_last_stop)) {
-                    Text(exit.reason, style = MaterialTheme.typography.bodyMedium)
-                    HelperText(DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(exit.atMs)))
-                    Spacer(Modifier.height(6.dp))
+        // ------------------------------------------------------------ last unexpected stop
+        lastExit?.let { exit ->
+            MadGroup(header = stringResource(R.string.diag_sec_last_stop), footer = stringResource(R.string.diag_last_stop_note)) {
+                MadPad {
+                    Text(exit.reason, style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink)
+                    Text(
+                        DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(exit.atMs)),
+                        style = MaterialTheme.typography.bodySmall, color = Mad.colors.inkSub, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
+                    )
                     exit.tail.takeLast(12).forEach {
                         Text(
                             it,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr)
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr),
+                            color = Mad.colors.inkSub
                         )
                     }
-                    HelperText(stringResource(R.string.diag_last_stop_note))
-                    TextButton(onClick = { DiagnosticsHub.clear() }) { Text(stringResource(R.string.action_clear)) }
                 }
+                MadDivider()
+                MadRow(stringResource(R.string.action_clear), danger = true, chevron = false, onClick = { DiagnosticsHub.clear() })
             }
+        }
 
-            // ------------------------------------------------------------ report options
-            SectionCard(stringResource(R.string.diag_sec_report)) {
-                HelperText(stringResource(R.string.diag_report_note))
-                SwitchRow(stringResource(R.string.diag_report_tail), stringResource(R.string.diag_report_tail_sub), withTail, { withTail = it })
-            }
-            Spacer(Modifier.height(24.dp))
+        // ------------------------------------------------------------ report options
+        MadGroup(header = stringResource(R.string.diag_sec_report), footer = stringResource(R.string.diag_report_note)) {
+            MadSwitchRow(stringResource(R.string.diag_report_tail), withTail, { withTail = it }, subtitle = stringResource(R.string.diag_report_tail_sub))
         }
     }
 }
@@ -370,23 +397,34 @@ private fun udpStateText(s: UdpState): Int = when (s) {
 }
 
 @Composable
-private fun StatLine(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        Text(ltr(value), style = MaterialTheme.typography.bodyMedium)
+private fun Note(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.inkSub)
+}
+
+/** Label on one side, value on the other, one row each. Values are read left to right whatever the app language. */
+@Composable
+private fun Stats(rows: List<Pair<String, String>>) {
+    rows.forEachIndexed { i, (label, value) ->
+        if (i > 0) MadDivider()
+        MadRow(label, value = ltr(value), chevron = false)
     }
 }
 
 @Composable
-private fun ProbeLine(@StringRes label: Int, result: Boolean?) {
-    StatLine(
-        stringResource(label),
-        when (result) {
-            null -> stringResource(R.string.diag_probe_not_run)
-            true -> stringResource(R.string.diag_probe_ok)
-            false -> stringResource(R.string.diag_probe_fail)
-        }
-    )
+private fun ProbeRows(items: List<Pair<Int, Boolean?>>) {
+    items.forEachIndexed { i, (label, result) ->
+        if (i > 0) MadDivider()
+        MadRow(
+            stringResource(label), chevron = false,
+            trailing = {
+                when (result) {
+                    null -> MadTag(stringResource(R.string.diag_probe_not_run))
+                    true -> MadTag(stringResource(R.string.diag_probe_ok), tone = MadTone.Ok)
+                    false -> MadTag(stringResource(R.string.diag_probe_fail), tone = MadTone.Danger)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -406,8 +444,9 @@ private fun durationText(totalSec: Long): String = when {
     else -> "${totalSec}s"
 }
 
+/** One finding: what is probably wrong, how sure the app is (in words), what it saw, and what it means. */
 @Composable
-private fun FindingCard(f: Finding) {
+private fun FindingRow(f: Finding) {
     val (title, body) = findingTexts(f.kind)
     val conf = stringResource(
         when (f.confidence) {
@@ -416,24 +455,18 @@ private fun FindingCard(f: Finding) {
             Confidence.HIGH -> R.string.diag_conf_high
         }
     )
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
-            Text(conf, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(4.dp))
-            Text(stringResource(body), style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(6.dp))
-            f.evidence.forEach {
-                Text(
-                    "• $it",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+    MadPad {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall.followLayout(), color = Mad.colors.ink)
+            MadTag(conf, tone = if (f.kind == DiagKind.NO_PROBLEM_SEEN) MadTone.Ok else MadTone.Info)
+        }
+        Text(stringResource(body), style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.inkSub, modifier = Modifier.padding(top = 6.dp))
+        f.evidence.forEach {
+            Text(
+                "• $it",
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr),
+                color = Mad.colors.inkSub, modifier = Modifier.padding(top = 3.dp)
+            )
         }
     }
 }

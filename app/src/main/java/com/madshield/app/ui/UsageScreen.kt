@@ -2,14 +2,27 @@ package com.madshield.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,9 +37,19 @@ import androidx.compose.ui.unit.dp
 import com.madshield.app.R
 import com.madshield.app.core.DayUsage
 import com.madshield.app.core.InsightHub
+import com.madshield.app.core.RouteAction
 import com.madshield.app.core.UsageFile
 import com.madshield.app.core.UsageLedger
-import com.madshield.app.ui.components.*
+import com.madshield.app.ui.components.MadDialog
+import com.madshield.app.ui.components.MadGroup
+import com.madshield.app.ui.components.MadPad
+import com.madshield.app.ui.components.MadRow
+import com.madshield.app.ui.components.MadScreen
+import com.madshield.app.ui.components.MadSeg
+import com.madshield.app.ui.components.MadSegments
+import com.madshield.app.ui.components.followLayout
+import com.madshield.app.ui.theme.Mad
+import com.madshield.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -34,6 +57,7 @@ import java.time.LocalDate
 /**
  * Daily data use. The page reads the small usage file once when it opens (after asking a running service to write
  * its latest numbers) and never polls. Only byte totals per day exist: no domains, no DNS, no per-app figures.
+ * Every colour in a chart is also written as a word beside it.
  */
 @Composable
 fun UsageScreen(onBack: () -> Unit) {
@@ -51,132 +75,133 @@ fun UsageScreen(onBack: () -> Unit) {
         }
     }
 
-    Scaffold(topBar = { BackTopBar(stringResource(R.string.usage_title), onBack) }) { padding ->
+    MadScreen(title = stringResource(R.string.usage_title), onBack = onBack) {
         val l = ledger
-        Column(
-            Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (l == null) return@Column
+        if (l != null) {
             val today = LocalDate.now()
             val days = (range - 1 downTo 0).map { today.minusDays(it.toLong()).toString() }
             val data = days.map { l.get(it) }
             val t = l.get(today.toString())
+            val c = Mad.colors
+            val vpnColor = routeColor(RouteAction.PROXY)
+            val directColor = routeColor(RouteAction.DIRECT)
+            val blockColor = routeColor(RouteAction.BLOCK)
 
-            SectionCard(stringResource(R.string.usage_today)) {
-                Text(formatBytes(t.total), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Legend(MaterialTheme.colorScheme.primary, "↓ " + formatBytes(t.down))
-                    Legend(MaterialTheme.colorScheme.tertiary, "↑ " + formatBytes(t.up))
-                }
-                Spacer(Modifier.height(12.dp))
-                SplitBar(t.wifi, t.mobile, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Legend(MaterialTheme.colorScheme.primary, stringResource(R.string.usage_wifi) + "  " + formatBytes(t.wifi))
-                    Legend(MaterialTheme.colorScheme.secondary, stringResource(R.string.usage_mobile) + "  " + formatBytes(t.mobile))
+            MadGroup(header = stringResource(R.string.usage_today)) {
+                MadPad {
+                    Text(formatBytes(t.total), style = MaterialTheme.typography.headlineLarge.tabular(), color = c.ink)
+                    Legends(Modifier.padding(top = 6.dp)) {
+                        Legend(c.accent, "↓ " + formatBytes(t.down))
+                        Legend(c.accent2, "↑ " + formatBytes(t.up))
+                    }
+                    SplitBar(t.wifi, t.mobile, c.accent, c.accent2, Modifier.padding(top = 14.dp))
+                    Legends(Modifier.padding(top = 8.dp)) {
+                        Legend(c.accent, stringResource(R.string.usage_wifi) + "  " + formatBytes(t.wifi))
+                        Legend(c.accent2, stringResource(R.string.usage_mobile) + "  " + formatBytes(t.mobile))
+                    }
                 }
             }
 
-            SectionCard(stringResource(R.string.usage_history)) {
-                ChoiceChips(
-                    listOf(stringResource(R.string.usage_7d) to 7, stringResource(R.string.usage_30d) to 30), range
-                ) { range = it; picked = null }
-                Spacer(Modifier.height(12.dp))
-                val sel = data.indexOfFirst { it.day == picked }.takeIf { it >= 0 }
-                val vpnColor = routeColor(com.madshield.app.core.RouteAction.PROXY)
-                val directColor = routeColor(com.madshield.app.core.RouteAction.DIRECT)
-                BarChart(data, sel, vpnColor, directColor, MaterialTheme.colorScheme.outlineVariant) { i ->
-                    picked = if (data[i].day == picked) null else data[i].day
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Legend(vpnColor, stringResource(R.string.route_vpn))
-                    Legend(directColor, stringResource(R.string.route_direct))
-                }
-                Spacer(Modifier.height(8.dp))
-                val d = sel?.let { data[it] }
-                if (d == null) {
-                    Text(
-                        stringResource(R.string.usage_tap_hint),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            MadGroup(header = stringResource(R.string.usage_history)) {
+                MadPad {
+                    MadSegments(
+                        options = listOf(MadSeg(7, stringResource(R.string.usage_7d)), MadSeg(30, stringResource(R.string.usage_30d))),
+                        selected = range, label = stringResource(R.string.usage_history),
+                        onSelect = { range = it; picked = null }
                     )
-                } else {
-                    Text(d.day + "   " + formatBytes(d.total), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Legend(MaterialTheme.colorScheme.primary, "↓ " + formatBytes(d.down))
-                        Legend(MaterialTheme.colorScheme.tertiary, "↑ " + formatBytes(d.up))
+                    val sel = data.indexOfFirst { it.day == picked }.takeIf { it >= 0 }
+                    BarChart(data, sel, vpnColor, directColor, c.line, Modifier.padding(top = 16.dp)) { i ->
+                        picked = if (data[i].day == picked) null else data[i].day
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Legend(MaterialTheme.colorScheme.primary, stringResource(R.string.usage_wifi) + "  " + formatBytes(d.wifi))
-                        Legend(MaterialTheme.colorScheme.secondary, stringResource(R.string.usage_mobile) + "  " + formatBytes(d.mobile))
+                    Legends(Modifier.padding(top = 10.dp)) {
+                        Legend(vpnColor, stringResource(R.string.route_vpn))
+                        Legend(directColor, stringResource(R.string.route_direct))
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Legend(vpnColor, stringResource(R.string.route_vpn) + "  " + formatBytes(d.vpn))
-                        Legend(directColor, stringResource(R.string.route_direct) + "  " + formatBytes(d.direct))
+                    val d = sel?.let { data[it] }
+                    if (d == null) {
+                        Text(
+                            stringResource(R.string.usage_tap_hint),
+                            style = MaterialTheme.typography.bodySmall.followLayout(), color = c.inkSub,
+                            modifier = Modifier.padding(top = 10.dp)
+                        )
+                    } else {
+                        Text(
+                            d.day + "   " + formatBytes(d.total),
+                            style = MaterialTheme.typography.titleMedium.tabular(), color = c.ink, modifier = Modifier.padding(top = 12.dp)
+                        )
+                        Legends(Modifier.padding(top = 6.dp)) {
+                            Legend(c.accent, "↓ " + formatBytes(d.down))
+                            Legend(c.accent2, "↑ " + formatBytes(d.up))
+                        }
+                        Legends(Modifier.padding(top = 4.dp)) {
+                            Legend(c.accent, stringResource(R.string.usage_wifi) + "  " + formatBytes(d.wifi))
+                            Legend(c.accent2, stringResource(R.string.usage_mobile) + "  " + formatBytes(d.mobile))
+                        }
+                        Legends(Modifier.padding(top = 4.dp)) {
+                            Legend(vpnColor, stringResource(R.string.route_vpn) + "  " + formatBytes(d.vpn))
+                            Legend(directColor, stringResource(R.string.route_direct) + "  " + formatBytes(d.direct))
+                        }
+                        Legends(Modifier.padding(top = 4.dp)) { Legend(blockColor, stringResource(R.string.usage_blocked_requests, d.blocked)) }
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Legend(routeColor(com.madshield.app.core.RouteAction.BLOCK), stringResource(R.string.usage_blocked_requests, d.blocked))
+                    Text(
+                        stringResource(R.string.usage_total_range, formatBytes(data.fold(0L) { a, x -> a + x.total })),
+                        style = MaterialTheme.typography.bodySmall.followLayout(), color = c.inkSub, modifier = Modifier.padding(top = 12.dp)
+                    )
+                    Text(
+                        stringResource(R.string.usage_blocked_range, data.fold(0L) { a, x -> a + x.blocked }),
+                        style = MaterialTheme.typography.bodySmall.followLayout(), color = c.inkSub, modifier = Modifier.padding(top = 2.dp)
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
-                val sum = data.fold(0L) { a, d -> a + d.total }
-                Text(
-                    stringResource(R.string.usage_total_range, formatBytes(sum)),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    stringResource(R.string.usage_blocked_range, data.fold(0L) { a, d -> a + d.blocked }),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
 
-            SectionCard(stringResource(R.string.usage_routes)) {
-                val vpn = t.vpn; val direct = t.direct
-                if (vpn + direct + t.blocked == 0L) {
-                    HelperText(stringResource(R.string.usage_routes_none))
-                } else {
-                    SplitBar(vpn, direct, routeColor(com.madshield.app.core.RouteAction.PROXY), routeColor(com.madshield.app.core.RouteAction.DIRECT))
-                    Spacer(Modifier.height(8.dp))
-                    Legend(routeColor(com.madshield.app.core.RouteAction.PROXY), stringResource(R.string.route_vpn) + "  " + formatBytes(vpn))
-                    Spacer(Modifier.height(4.dp))
-                    Legend(routeColor(com.madshield.app.core.RouteAction.DIRECT), stringResource(R.string.route_direct) + "  " + formatBytes(direct))
-                    Spacer(Modifier.height(4.dp))
-                    Legend(routeColor(com.madshield.app.core.RouteAction.BLOCK), stringResource(R.string.usage_blocked_requests, t.blocked))
+            MadGroup(header = stringResource(R.string.usage_routes)) {
+                MadPad {
+                    val vpn = t.vpn
+                    val direct = t.direct
+                    if (vpn + direct + t.blocked == 0L) {
+                        Text(stringResource(R.string.usage_routes_none), style = MaterialTheme.typography.bodyMedium.followLayout(), color = c.inkSub)
+                    } else {
+                        SplitBar(vpn, direct, vpnColor, directColor)
+                        Legends(Modifier.padding(top = 10.dp)) { Legend(vpnColor, stringResource(R.string.route_vpn) + "  " + formatBytes(vpn)) }
+                        Legends(Modifier.padding(top = 4.dp)) { Legend(directColor, stringResource(R.string.route_direct) + "  " + formatBytes(direct)) }
+                        Legends(Modifier.padding(top = 4.dp)) { Legend(blockColor, stringResource(R.string.usage_blocked_requests, t.blocked)) }
+                    }
+                    // The monthly figure: the last 30 days, whatever range the chart above shows.
+                    val month = (29 downTo 0).fold(0L) { a, i -> a + l.get(today.minusDays(i.toLong()).toString()).blocked }
+                    Legends(Modifier.padding(top = 10.dp)) { Legend(blockColor, stringResource(R.string.usage_blocked_month, month)) }
                 }
-                // The monthly figure: the last 30 days, whatever range the chart above shows.
-                val month = (29 downTo 0).fold(0L) { a, i -> a + l.get(today.minusDays(i.toLong()).toString()).blocked }
-                Spacer(Modifier.height(8.dp))
-                Legend(routeColor(com.madshield.app.core.RouteAction.BLOCK), stringResource(R.string.usage_blocked_month, month))
             }
 
-            HelperText(stringResource(R.string.usage_privacy))
-            OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.usage_reset))
+            MadGroup(footer = stringResource(R.string.usage_privacy)) {
+                MadRow(stringResource(R.string.usage_reset), danger = true, chevron = false, onClick = { confirmReset = true })
             }
-            Spacer(Modifier.height(24.dp))
         }
     }
 
     if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            title = { Text(stringResource(R.string.usage_reset)) },
-            text = { Text(stringResource(R.string.usage_reset_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmReset = false
-                    UsageFile.delete(ctx.filesDir)
-                    ledger = UsageLedger()
-                }) { Text(stringResource(R.string.usage_reset_do)) }
-            },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.action_cancel)) } }
+        MadDialog(
+            onDismiss = { confirmReset = false },
+            title = stringResource(R.string.usage_reset),
+            message = stringResource(R.string.usage_reset_body),
+            confirmText = stringResource(R.string.usage_reset_do),
+            destructive = true,
+            dismissText = stringResource(R.string.action_cancel),
+            onConfirm = {
+                confirmReset = false
+                UsageFile.delete(ctx.filesDir)
+                ledger = UsageLedger()
+            }
         )
     }
+}
+
+/** Legend entries side by side; they wrap onto the next line instead of squeezing when the text is large. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun Legends(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(
+        modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) { content() }
 }
 
 @Composable
@@ -184,15 +209,15 @@ private fun Legend(color: Color, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(text, style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.ink)
     }
 }
 
 /** A single horizontal bar split in two parts (e.g. Wi-Fi / mobile). Empty when both are zero. */
 @Composable
-private fun SplitBar(a: Long, b: Long, ca: Color, cb: Color) {
-    val track = MaterialTheme.colorScheme.surfaceContainerHighest
-    Canvas(Modifier.fillMaxWidth().height(10.dp)) {
+private fun SplitBar(a: Long, b: Long, ca: Color, cb: Color, modifier: Modifier = Modifier) {
+    val track = Mad.colors.fill
+    Canvas(modifier.fillMaxWidth().height(10.dp)) {
         val r = CornerRadius(size.height / 2)
         drawRoundRect(track, size = size, cornerRadius = r)
         val total = (a + b).toFloat()
@@ -213,13 +238,13 @@ private fun SplitBar(a: Long, b: Long, ca: Color, cb: Color) {
  * the space above it) selects that day.
  */
 @Composable
-private fun BarChart(days: List<DayUsage>, selected: Int?, vpn: Color, direct: Color, rest: Color, onTap: (Int) -> Unit) {
+private fun BarChart(days: List<DayUsage>, selected: Int?, vpn: Color, direct: Color, rest: Color, modifier: Modifier = Modifier, onTap: (Int) -> Unit) {
     val max = (days.maxOfOrNull { maxOf(it.total, it.vpn + it.direct) } ?: 0L).coerceAtLeast(1L).toFloat()
-    val baseline = MaterialTheme.colorScheme.outlineVariant
+    val baseline = Mad.colors.line
     val n = days.size
     val tap by rememberUpdatedState(onTap) // the gesture block below is not restarted, so it must not keep an old lambda
     Canvas(
-        Modifier.fillMaxWidth().height(120.dp).pointerInput(n) {
+        modifier.fillMaxWidth().height(120.dp).pointerInput(n) {
             detectTapGestures { pos ->
                 if (n > 0) tap((pos.x / size.width * n).toInt().coerceIn(0, n - 1))
             }

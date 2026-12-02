@@ -1,18 +1,28 @@
 package com.madshield.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,23 +41,37 @@ import com.madshield.app.core.EngineKind
 import com.madshield.app.core.InsightHub
 import com.madshield.app.core.PrivacyChain
 import com.madshield.app.core.RouteAction
-import com.madshield.app.ui.components.BackTopBar
-import com.madshield.app.ui.components.HelperText
+import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadButtonKind
+import com.madshield.app.ui.components.MadCard
+import com.madshield.app.ui.components.MadChips
+import com.madshield.app.ui.components.MadDivider
+import com.madshield.app.ui.components.MadGroup
+import com.madshield.app.ui.components.MadIconButton
+import com.madshield.app.ui.components.MadLazyScreen
+import com.madshield.app.ui.components.MadPad
+import com.madshield.app.ui.components.MadSearchField
+import com.madshield.app.ui.components.MadSeg
+import com.madshield.app.ui.components.MadSegments
+import com.madshield.app.ui.components.MadSheet
+import com.madshield.app.ui.components.MadTag
 import com.madshield.app.ui.components.MonoFamily
-import com.madshield.app.ui.components.SegmentOption
-import com.madshield.app.ui.components.SlidingSegments
+import com.madshield.app.ui.components.followLayout
+import com.madshield.app.ui.components.madClick
 import com.madshield.app.ui.components.rememberIsForeground
+import com.madshield.app.ui.theme.Mad
+import com.madshield.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Route colours. VPN follows the theme; direct and blocked keep a fixed meaning in every theme. */
+/** Route colours: VPN follows the theme's accent; direct and blocked keep one fixed meaning in every theme. */
 @Composable
 internal fun routeColor(route: RouteAction): Color = when (route) {
-    RouteAction.PROXY -> MaterialTheme.colorScheme.primary
-    RouteAction.DIRECT -> Color(0xFFE8A33D)
-    RouteAction.BLOCK -> MaterialTheme.colorScheme.error
+    RouteAction.PROXY -> Mad.colors.accent
+    RouteAction.DIRECT -> Mad.colors.warn
+    RouteAction.BLOCK -> Mad.colors.danger
 }
 
 @Composable
@@ -73,11 +97,11 @@ internal fun formatAge(ms: Long): String {
 }
 
 /**
- * The open connections, like sing-box's list. Nothing runs while the page is closed: it asks the service for a
- * snapshot every two seconds, and only while it is composed AND the app is in the foreground. Names exist only
- * in memory (see ConnTracker); nothing here is written anywhere.
+ * The open connections. Nothing runs while the page is closed: it asks the service for a snapshot every two seconds,
+ * and only while it is composed AND the app is in the foreground. Names exist only in memory (see ConnTracker);
+ * nothing here is written anywhere. Each connection is one card; the route is written in words as well as shown
+ * by the colour of the dot.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectionsScreen(config: EngineConfig, onBack: () -> Unit) {
     val foreground by rememberIsForeground()
@@ -112,42 +136,59 @@ fun ConnectionsScreen(config: EngineConfig, onBack: () -> Unit) {
         }
     }
 
-    Scaffold(topBar = {
-        BackTopBar(stringResource(R.string.conn_title), onBack, actions = {
-            val s = snap
-            TextButton(
-                onClick = { act { InsightHub.closeAllConnections?.invoke() } },
-                enabled = s != null && s.active.isNotEmpty()
-            ) { Text(stringResource(R.string.conn_close_all)) }
-        })
-    }) { padding ->
-        Column(Modifier.padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val s = snap
-            if (!running || s == null) {
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    stringResource(if (running) R.string.conn_loading else R.string.conn_empty_title),
-                    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface
-                )
-                if (!running) HelperText(stringResource(R.string.conn_empty_body))
-                return@Column
-            }
-            SummaryCard(s, rateMap)
-            SlidingSegments(
-                options = listOf(
-                    SegmentOption(ProtoFilter.ANY, stringResource(R.string.conn_filter_all)),
-                    SegmentOption(ProtoFilter.TCP, stringResource(R.string.conn_proto_tcp)),
-                    SegmentOption(ProtoFilter.UDP, stringResource(R.string.conn_proto_udp))
-                ),
-                selected = protoFilter, onSelect = { protoFilter = it }
+    val s = snap
+    val q = query.trim()
+    val rows = if (s == null) emptyList() else when (filter) {
+        ConnFilter.ALL -> s.active + s.blocked
+        ConnFilter.VPN -> s.active.filter { it.route == RouteAction.PROXY }
+        ConnFilter.DIRECT -> s.active.filter { it.route == RouteAction.DIRECT }
+        ConnFilter.BLOCKED -> s.blocked
+    }.filter {
+        protoFilter == ProtoFilter.ANY || (protoFilter == ProtoFilter.UDP) == (it.proto == ConnProto.UDP)
+    }.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.port.toString() == q }
+
+    MadLazyScreen(
+        title = stringResource(R.string.conn_title),
+        onBack = onBack,
+        itemSpacing = 8.dp,
+        actions = {
+            MadButton(
+                stringResource(R.string.conn_close_all), onClick = { act { InsightHub.closeAllConnections?.invoke() } },
+                kind = MadButtonKind.Plain, compact = true, enabled = s != null && s.active.isNotEmpty()
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ConnFilter.entries.forEach { f ->
-                    FilterChip(
-                        selected = filter == f, onClick = { filter = f },
-                        label = {
+        },
+        header = {
+            if (!running || s == null) {
+                MadGroup {
+                    MadPad {
+                        Text(
+                            stringResource(if (running) R.string.conn_loading else R.string.conn_empty_title),
+                            style = MaterialTheme.typography.titleMedium.followLayout(), color = Mad.colors.ink
+                        )
+                        if (!running) {
                             Text(
-                                when (f) {
+                                stringResource(R.string.conn_empty_body),
+                                style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.inkSub,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Summary(s, rateMap)
+                    MadSegments(
+                        options = listOf(
+                            MadSeg(ProtoFilter.ANY, stringResource(R.string.conn_filter_all)),
+                            MadSeg(ProtoFilter.TCP, stringResource(R.string.conn_proto_tcp)),
+                            MadSeg(ProtoFilter.UDP, stringResource(R.string.conn_proto_udp))
+                        ),
+                        selected = protoFilter, onSelect = { protoFilter = it }, label = stringResource(R.string.conn_title)
+                    )
+                    MadChips(
+                        options = ConnFilter.entries.map { f ->
+                            MadSeg(
+                                f, when (f) {
                                     ConnFilter.ALL -> stringResource(R.string.conn_filter_all)
                                     ConnFilter.VPN -> stringResource(R.string.route_vpn)
                                     ConnFilter.DIRECT -> stringResource(R.string.route_direct)
@@ -155,49 +196,36 @@ fun ConnectionsScreen(config: EngineConfig, onBack: () -> Unit) {
                                 }
                             )
                         },
-                        shape = RoundedCornerShape(14.dp)
+                        selected = filter, onSelect = { filter = it }
                     )
+                    MadSearchField(query, { query = it }, stringResource(R.string.conn_search))
+                    if (rows.isEmpty()) {
+                        Text(
+                            stringResource(R.string.conn_none),
+                            style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.inkSub,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
                 }
             }
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(R.string.conn_search)) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                shape = RoundedCornerShape(18.dp)
+        }
+    ) {
+        items(
+            rows,
+            key = { (if (it.route == RouteAction.BLOCK) "b" else "a") + ConnRates.key(it) },
+            contentType = { "connection" }
+        ) { c ->
+            // animateItem: rows that open, close or change filter slide into place instead of jumping.
+            ConnRow(
+                c, config, rateMap[ConnRates.key(c)], onOpen = { detail = c },
+                onClose = { act { InsightHub.closeConnection?.invoke(c.id) } },
+                modifier = Modifier.animateItem()
             )
-            val q = query.trim()
-            val rows = when (filter) {
-                ConnFilter.ALL -> s.active + s.blocked
-                ConnFilter.VPN -> s.active.filter { it.route == RouteAction.PROXY }
-                ConnFilter.DIRECT -> s.active.filter { it.route == RouteAction.DIRECT }
-                ConnFilter.BLOCKED -> s.blocked
-            }.filter {
-                protoFilter == ProtoFilter.ANY ||
-                    (protoFilter == ProtoFilter.UDP) == (it.proto == ConnProto.UDP)
-            }.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.port.toString() == q }
-            if (rows.isEmpty()) {
-                HelperText(stringResource(R.string.conn_none))
-            }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(
-                    rows,
-                    key = { (if (it.route == RouteAction.BLOCK) "b" else "a") + ConnRates.key(it) },
-                    contentType = { "connection" }
-                ) { c ->
-                    // animateItem: rows that open, close or change filter slide into place instead of jumping.
-                    ConnRow(
-                        c, config, rateMap[ConnRates.key(c)], onOpen = { detail = c },
-                        onClose = { act { InsightHub.closeConnection?.invoke(c.id) } },
-                        modifier = Modifier.animateItem()
-                    )
-                }
-            }
         }
     }
 
     detail?.let { c ->
-        ModalBottomSheet(onDismissRequest = { detail = null }) {
+        MadSheet(onDismiss = { detail = null }) {
             DetailSheet(c, config, rateMap[ConnRates.key(c)]) {
                 act { InsightHub.closeConnection?.invoke(c.id) }
                 detail = null
@@ -207,24 +235,25 @@ fun ConnectionsScreen(config: EngineConfig, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SummaryCard(s: ConnSnapshot, rates: Map<String, ConnRates.Rate>) {
-    val cs = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun Summary(s: ConnSnapshot, rates: Map<String, ConnRates.Rate>) {
+    val up = rates.values.sumOf { it.up }
+    val down = rates.values.sumOf { it.down }
+    MadGroup {
+        MadPad {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Stat(s.active.size.toString(), stringResource(R.string.conn_active), cs.onSurface)
+                Stat(s.active.size.toString(), stringResource(R.string.conn_active), Mad.colors.ink)
                 Stat(s.vpnCount.toString(), stringResource(R.string.route_vpn), routeColor(RouteAction.PROXY))
                 Stat(s.directCount.toString(), stringResource(R.string.route_direct), routeColor(RouteAction.DIRECT))
                 Stat(s.blockedTotal.toString(), stringResource(R.string.route_blocked), routeColor(RouteAction.BLOCK))
             }
-            HorizontalDivider()
-            val up = rates.values.sumOf { it.up }
-            val down = rates.values.sumOf { it.down }
+        }
+        MadDivider()
+        MadPad(vertical = 12.dp) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.conn_speed_title), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                Text(stringResource(R.string.conn_speed_title), style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.inkSub)
                 Text(
                     "↑ ${formatBytes(up)}/s    ↓ ${formatBytes(down)}/s",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr), color = cs.onSurface
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr), color = Mad.colors.ink
                 )
             }
         }
@@ -234,8 +263,8 @@ private fun SummaryCard(s: ConnSnapshot, rates: Map<String, ConnRates.Rate>) {
 @Composable
 private fun Stat(value: String, label: String, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.headlineSmall, color = color)
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.headlineSmall.tabular(), color = color)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Mad.colors.inkSub)
     }
 }
 
@@ -257,58 +286,41 @@ private fun outboundLabel(route: RouteAction, config: EngineConfig): String = wh
 }
 
 @Composable
-private fun ProtoBadge(proto: ConnProto) {
-    val cs = MaterialTheme.colorScheme
-    val udp = proto == ConnProto.UDP
-    Surface(shape = RoundedCornerShape(8.dp), color = if (udp) cs.tertiaryContainer else cs.secondaryContainer) {
-        Text(
-            stringResource(if (udp) R.string.conn_proto_udp else R.string.conn_proto_tcp),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (udp) cs.onTertiaryContainer else cs.onSecondaryContainer,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
-    }
-}
-
-@Composable
 private fun ConnRow(
     c: ConnView, config: EngineConfig, rate: ConnRates.Rate?, onOpen: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier
 ) {
-    val color = routeColor(c.route)
     val blocked = c.route == RouteAction.BLOCK
     val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr)
-    Surface(
-        onClick = onOpen, shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier.fillMaxWidth()
-    ) {
-        Row(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+    MadCard(modifier) {
+        Row(
+            Modifier.fillMaxWidth().madClick(onOpen).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(routeColor(c.route)))
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     c.name, style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = Mad.colors.ink
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ProtoBadge(c.proto)
+                    MadTag(stringResource(if (c.proto == ConnProto.UDP) R.string.conn_proto_udp else R.string.conn_proto_tcp))
                     Text(
                         ":${c.port}  ·  ${outboundLabel(c.route, config)}" +
                             (if (blocked) (if (c.repeat > 1) "  ·  × ${c.repeat}" else "") else "  ·  ${formatAge(c.ageMs)}"),
-                        style = mono, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        style = mono, color = Mad.colors.inkSub, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (!blocked) {
                     // Speed now, then the total since the connection opened.
                     Text(
                         "↑ ${formatBytes(rate?.up ?: 0)}/s  ↓ ${formatBytes(rate?.down ?: 0)}/s  ·  Σ ↑ ${formatBytes(c.upBytes)}  ↓ ${formatBytes(c.downBytes)}",
-                        style = mono, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        style = mono, color = Mad.colors.inkSub, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
             }
             if (!blocked) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.conn_close))
-                }
+                MadIconButton(Icons.Rounded.Close, stringResource(R.string.conn_close), onClose)
             }
         }
     }
@@ -316,19 +328,16 @@ private fun ConnRow(
 
 @Composable
 private fun DetailSheet(c: ConnView, config: EngineConfig, rate: ConnRates.Rate?, onClose: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            c.name, style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Ltr), color = cs.onSurface
-        )
+    val mono = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr)
+    MadPad(vertical = 4.dp) {
+        Text(c.name, style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Ltr), color = Mad.colors.ink)
         Text(
             stringResource(if (c.hasName) R.string.conn_kind_domain else R.string.conn_kind_ip) + "  ·  :${c.port}  ·  " +
                 stringResource(if (c.proto == ConnProto.UDP) R.string.conn_proto_udp else R.string.conn_proto_tcp),
-            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr),
-            color = cs.onSurfaceVariant
+            style = mono, color = Mad.colors.inkSub, modifier = Modifier.padding(top = 4.dp)
         )
-        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-        Text(stringResource(R.string.conn_path), style = MaterialTheme.typography.titleSmall, color = cs.primary)
+    }
+    MadGroup(header = stringResource(R.string.conn_path), modifier = Modifier.padding(top = 12.dp)) {
         val hops = buildList {
             add(stringResource(R.string.path_app))
             add(stringResource(R.string.path_tun))
@@ -352,30 +361,36 @@ private fun DetailSheet(c: ConnView, config: EngineConfig, rate: ConnRates.Rate?
                 }
             }
         }
-        hops.forEachIndexed { i, h ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (i == hops.lastIndex) routeColor(c.route) else cs.outline))
-                Spacer(Modifier.width(12.dp))
-                Text(h, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
+        MadPad {
+            hops.forEachIndexed { i, h ->
+                Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (i == hops.lastIndex) routeColor(c.route) else Mad.colors.inkFaint))
+                    Spacer(Modifier.width(12.dp))
+                    Text(h, style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.ink)
+                }
             }
         }
-        if (c.route != RouteAction.BLOCK) {
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+    }
+    if (c.route != RouteAction.BLOCK) {
+        MadPad(vertical = 8.dp) {
             Text(
                 stringResource(R.string.conn_outbound) + ": " + outboundLabel(c.route, config),
-                style = MaterialTheme.typography.bodyMedium, color = cs.onSurface
+                style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.ink
             )
             Text(
                 stringResource(R.string.conn_now) + "   ↑ ${formatBytes(rate?.up ?: 0)}/s    ↓ ${formatBytes(rate?.down ?: 0)}/s",
-                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr), color = cs.onSurfaceVariant
+                style = mono, color = Mad.colors.inkSub, modifier = Modifier.padding(top = 6.dp)
             )
             Text(
                 stringResource(R.string.conn_total) + "   ↑ ${formatBytes(c.upBytes)}    ↓ ${formatBytes(c.downBytes)}    ${formatAge(c.ageMs)}",
-                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr), color = cs.onSurfaceVariant
+                style = mono, color = Mad.colors.inkSub, modifier = Modifier.padding(top = 4.dp)
             )
-            Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.conn_close)) }
-        } else if (c.repeat > 1) {
-            Text("× ${c.repeat}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            MadButton(
+                stringResource(R.string.conn_close), onClick = onClose, kind = MadButtonKind.Danger,
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp)
+            )
         }
+    } else if (c.repeat > 1) {
+        MadPad { Text("× ${c.repeat}", style = MaterialTheme.typography.bodyMedium, color = Mad.colors.inkSub) }
     }
 }

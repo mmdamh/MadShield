@@ -9,6 +9,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.madshield.app.R
+import com.madshield.app.core.UiFont
 
 /**
  * Inter for Latin text and Estedad for Persian/Arabic script, both bundled
@@ -41,41 +42,41 @@ private fun s(f: FontFamily, w: FontWeight, size: TextUnit, line: TextUnit, trac
         letterSpacing = track, lineHeightStyle = centered
     )
 
-private fun latin(): Typography = Typography(
-    displayLarge = s(InterFamily, FontWeight.Bold, 57.sp, 64.sp, (-0.5).sp),
-    displayMedium = s(InterFamily, FontWeight.Bold, 45.sp, 52.sp, (-0.25).sp),
-    displaySmall = s(InterFamily, FontWeight.SemiBold, 36.sp, 44.sp),
-    headlineLarge = s(InterFamily, FontWeight.SemiBold, 32.sp, 40.sp),
-    headlineMedium = s(InterFamily, FontWeight.SemiBold, 28.sp, 36.sp),
-    headlineSmall = s(InterFamily, FontWeight.SemiBold, 24.sp, 32.sp),
-    titleLarge = s(InterFamily, FontWeight.SemiBold, 22.sp, 28.sp),
-    titleMedium = s(InterFamily, FontWeight.SemiBold, 16.sp, 24.sp, 0.1.sp),
-    titleSmall = s(InterFamily, FontWeight.Medium, 14.sp, 20.sp, 0.1.sp),
-    bodyLarge = s(InterFamily, FontWeight.Normal, 16.sp, 24.sp, 0.3.sp),
-    bodyMedium = s(InterFamily, FontWeight.Normal, 14.sp, 20.sp, 0.2.sp),
-    bodySmall = s(InterFamily, FontWeight.Normal, 12.sp, 16.sp, 0.3.sp),
-    labelLarge = s(InterFamily, FontWeight.SemiBold, 14.sp, 20.sp, 0.1.sp),
-    labelMedium = s(InterFamily, FontWeight.Medium, 12.sp, 16.sp, 0.4.sp),
-    labelSmall = s(InterFamily, FontWeight.Medium, 11.sp, 16.sp, 0.4.sp),
-)
+/** Numbers that change (speeds, timers, counters) keep every digit the same width, so they do not shimmer. */
+fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
-private fun persian(): Typography = Typography(
-    displayLarge = s(EstedadFamily, FontWeight.Bold, 54.sp, 68.sp),
-    displayMedium = s(EstedadFamily, FontWeight.Bold, 43.sp, 56.sp),
-    displaySmall = s(EstedadFamily, FontWeight.SemiBold, 35.sp, 46.sp),
-    headlineLarge = s(EstedadFamily, FontWeight.SemiBold, 31.sp, 42.sp),
-    headlineMedium = s(EstedadFamily, FontWeight.SemiBold, 27.sp, 38.sp),
-    headlineSmall = s(EstedadFamily, FontWeight.SemiBold, 23.sp, 34.sp),
-    titleLarge = s(EstedadFamily, FontWeight.SemiBold, 21.sp, 30.sp),
-    titleMedium = s(EstedadFamily, FontWeight.SemiBold, 16.sp, 26.sp),
-    titleSmall = s(EstedadFamily, FontWeight.Medium, 14.sp, 22.sp),
-    bodyLarge = s(EstedadFamily, FontWeight.Normal, 16.sp, 28.sp),
-    bodyMedium = s(EstedadFamily, FontWeight.Normal, 14.sp, 24.sp),
-    bodySmall = s(EstedadFamily, FontWeight.Normal, 12.sp, 20.sp),
-    labelLarge = s(EstedadFamily, FontWeight.SemiBold, 14.sp, 22.sp),
-    labelMedium = s(EstedadFamily, FontWeight.Medium, 12.sp, 18.sp),
-    labelSmall = s(EstedadFamily, FontWeight.Medium, 11.sp, 18.sp),
-)
+/**
+ * The scale. Large titles are tight and heavy, body text sits at 16 and nothing is tracked out. Persian gets the same
+ * sizes with taller lines and no letter spacing (spacing breaks the joined letters of the script).
+ */
+private fun scale(f: FontFamily, fa: Boolean): Typography {
+    fun st(w: FontWeight, size: Int, line: Int, trackLatin: Float = 0f): TextStyle =
+        s(f, w, size.sp, (if (fa) (line + size * 0.35f).toInt() else line).sp, if (fa) 0.sp else trackLatin.sp)
+    return Typography(
+        displayLarge = st(FontWeight.Bold, 44, 50, -1.0f),
+        displayMedium = st(FontWeight.Bold, 36, 42, -0.9f),
+        displaySmall = st(FontWeight.Bold, 30, 36, -0.7f),
+        headlineLarge = st(FontWeight.Bold, 34, 40, -0.8f),
+        headlineMedium = st(FontWeight.Bold, 28, 34, -0.5f),
+        headlineSmall = st(FontWeight.SemiBold, 22, 28, -0.3f),
+        titleLarge = st(FontWeight.SemiBold, 20, 26, -0.2f),
+        titleMedium = st(FontWeight.SemiBold, 17, 22),
+        titleSmall = st(FontWeight.Medium, 15, 20),
+        bodyLarge = st(FontWeight.Normal, 16, 22),
+        bodyMedium = st(FontWeight.Normal, 15, 20),
+        bodySmall = st(FontWeight.Normal, 13, 18),
+        labelLarge = st(FontWeight.SemiBold, 15, 20),
+        labelMedium = st(FontWeight.Medium, 12, 16),
+        labelSmall = st(FontWeight.Medium, 11, 14),
+    )
+}
 
-fun typographyFor(languageTag: String): Typography =
-    if (languageTag.startsWith("fa") || languageTag.startsWith("ar")) persian() else latin()
+fun typographyFor(languageTag: String, font: UiFont = UiFont.MADSHIELD): Typography {
+    val fa = languageTag.startsWith("fa") || languageTag.startsWith("ar")
+    val family = when {
+        font == UiFont.SYSTEM -> FontFamily.Default
+        fa -> EstedadFamily
+        else -> InterFamily
+    }
+    return scale(family, fa)
+}

@@ -1,9 +1,21 @@
 package com.madshield.app.ui
 
 import android.content.Context
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -11,15 +23,25 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,8 +58,22 @@ import com.madshield.app.core.LinkProfiles
 import com.madshield.app.core.LinkSwapState
 import com.madshield.app.core.ProxyLink
 import com.madshield.app.core.SettingsStore
-import com.madshield.app.ui.components.CookieBadge
-import com.madshield.app.ui.components.HelperText
+import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadButtonKind
+import com.madshield.app.ui.components.MadDialog
+import com.madshield.app.ui.components.MadDivider
+import com.madshield.app.ui.components.MadGroup
+import com.madshield.app.ui.components.MadMore
+import com.madshield.app.ui.components.MadNotice
+import com.madshield.app.ui.components.MadPad
+import com.madshield.app.ui.components.MadProgress
+import com.madshield.app.ui.components.MadRow
+import com.madshield.app.ui.components.MadSheet
+import com.madshield.app.ui.components.MadTextField
+import com.madshield.app.ui.components.MadTone
+import com.madshield.app.ui.components.followLayout
+import com.madshield.app.ui.components.madClick
+import com.madshield.app.ui.theme.Mad
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -46,19 +82,18 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * The saved links of the custom chain (update17): a short list you can switch between with one tap, instead of one
- * text box that had to be overwritten each time.
+ * The saved links of the custom chain: a short list you can switch between with one tap.
  *
- * Tap a link = it becomes the one the chain uses. While connected that happens LIVE (update18): only the sing-box part
- * is replaced, the WARP tunnel stays up (see ChainLinkSwapper); when disconnected it is used on the next connect. Each link is
- * checked by the same parser as before before it can be saved, so nothing is stored that the app could not turn into a
- * sing-box configuration. The links hold a UUID or a password: they live only in the Keystore-backed store
- * ([SettingsStore.saveLinkBook]), the page shows only a name and a credential-free summary, and the field where you
- * paste one is masked unless you ask to see it.
+ * Tap a link = it becomes the one the chain uses. While connected that happens LIVE: only the sing-box part is
+ * replaced, the WARP tunnel stays up (see ChainLinkSwapper); when disconnected it is used on the next connect. Each
+ * link is checked by the same parser as before before it can be saved, so nothing is stored that the app could not
+ * turn into a sing-box configuration. The links hold a UUID or a password: they live only in the Keystore-backed
+ * store ([SettingsStore.saveLinkBook]), the page shows only a name and a credential-free summary, and the field where
+ * you paste one is masked unless you ask to see it.
  *
  * The engine still reads a single link; [SettingsStore.saveLinkBook] keeps that one equal to the active link.
+ * This file only draws it: the behaviour is the one it always had. It emits the inside of a card (rows and pads).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomLinkEditor() {
     val ctx = LocalContext.current
@@ -73,6 +108,7 @@ fun CustomLinkEditor() {
     var storeFailed by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var actions by remember { mutableStateOf<LinkProfile?>(null) }
     var renaming by remember { mutableStateOf<LinkProfile?>(null) }
     var deleting by remember { mutableStateOf<LinkProfile?>(null) }
     val swap by AetherController.linkSwap.collectAsState()
@@ -128,87 +164,77 @@ fun CustomLinkEditor() {
         if (!loaded) {
             Spacer(Modifier.height(72.dp))
         } else if (book.profiles.isEmpty()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                CookieBadge(56.dp) { Icon(Icons.Rounded.Link, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.link_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    Text(stringResource(R.string.link_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            MadRow(stringResource(R.string.link_title), subtitle = stringResource(R.string.link_empty), icon = Icons.Rounded.Link)
         } else {
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.link_title), style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f)
+            book.profiles.forEachIndexed { i, p ->
+                if (i > 0) MadDivider()
+                LinkRow(
+                    profile = p,
+                    active = p.id == book.activeId,
+                    onUse = { commit(switchLive = true) { LinkProfiles.activate(it, p.id) } },
+                    onMore = { actions = p }
                 )
-                Text(
-                    stringResource(R.string.link_count, book.profiles.size),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                book.profiles.forEach { p ->
-                    LinkRow(
-                        profile = p,
-                        active = p.id == book.activeId,
-                        onUse = { commit(switchLive = true) { LinkProfiles.activate(it, p.id) } },
-                        onRename = { renaming = p },
-                        onDelete = { deleting = p }
-                    )
-                }
             }
         }
 
         if (loaded) {
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = {
-                        val text = clipboard.getText()?.text?.trim().orEmpty()
-                        if (text.isEmpty()) message = ctx.getString(R.string.link_clipboard_empty) else addLink(text, "")
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.link_paste_add), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            MadDivider()
+            MadPad(vertical = 12.dp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MadButton(
+                        stringResource(R.string.link_paste_add),
+                        onClick = {
+                            val text = clipboard.getText()?.text?.trim().orEmpty()
+                            if (text.isEmpty()) message = ctx.getString(R.string.link_clipboard_empty) else addLink(text, "")
+                        },
+                        modifier = Modifier.weight(1f), kind = MadButtonKind.Tinted, icon = Icons.Rounded.ContentPaste, compact = true
+                    )
+                    MadButton(
+                        stringResource(R.string.link_add),
+                        onClick = { adding = true; message = null },
+                        modifier = Modifier.weight(1f), kind = MadButtonKind.Tinted, icon = Icons.Rounded.Add, compact = true
+                    )
                 }
-                OutlinedButton(onClick = { adding = true; message = null }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.link_add), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val status: String? = when {
+                    storeFailed -> stringResource(R.string.link_keystore_fail)
+                    message != null -> message
+                    book.profiles.isEmpty() -> stringResource(R.string.link_need)
+                    book.active == null -> stringResource(R.string.link_pick)
+                    else -> null
                 }
-            }
-            when {
-                storeFailed -> HelperText(stringResource(R.string.link_keystore_fail), error = true)
-                message != null -> HelperText(message.orEmpty(), error = true)
-                book.profiles.isEmpty() -> HelperText(stringResource(R.string.link_need), error = true)
-                book.active == null -> HelperText(stringResource(R.string.link_pick), error = true)
-            }
-            when (val sw = swap) {
-                LinkSwapState.Swapping -> {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    HelperText(stringResource(R.string.link_swapping))
+                if (status != null) {
+                    Spacer(Modifier.height(10.dp))
+                    MadNotice(status, tone = MadTone.Danger)
                 }
-                is LinkSwapState.Done -> HelperText(stringResource(R.string.link_swapped))
-                is LinkSwapState.Failed -> HelperText(
-                    stringResource(if (sw.restored) R.string.link_swap_failed_restored else R.string.link_swap_failed, sw.reason.take(160)),
-                    error = true
-                )
-                LinkSwapState.Idle -> if (connected && book.active != null && !storeFailed && message == null) {
-                    HelperText(stringResource(R.string.link_live_hint))
+                when (val sw = swap) {
+                    LinkSwapState.Swapping -> {
+                        Spacer(Modifier.height(12.dp))
+                        MadProgress(Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        Text(stringResource(R.string.link_swapping), style = MaterialTheme.typography.bodySmall.followLayout(), color = Mad.colors.inkSub)
+                    }
+                    is LinkSwapState.Done -> {
+                        Spacer(Modifier.height(10.dp))
+                        MadNotice(stringResource(R.string.link_swapped), tone = MadTone.Ok)
+                    }
+                    is LinkSwapState.Failed -> {
+                        Spacer(Modifier.height(10.dp))
+                        MadNotice(
+                            stringResource(if (sw.restored) R.string.link_swap_failed_restored else R.string.link_swap_failed, sw.reason.take(160)),
+                            tone = MadTone.Danger
+                        )
+                    }
+                    LinkSwapState.Idle -> if (connected && book.active != null && !storeFailed && message == null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.link_live_hint), style = MaterialTheme.typography.bodySmall.followLayout(), color = Mad.colors.inkSub)
+                    }
                 }
             }
         }
     }
 
     if (adding) {
-        ModalBottomSheet(
-            onDismissRequest = { adding = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ) {
+        MadSheet(onDismiss = { adding = false }, title = stringResource(R.string.link_add), fullHeight = true) {
             AddLinkSheet(
                 book = book,
                 onPasteText = { clipboard.getText()?.text?.trim().orEmpty() },
@@ -217,118 +243,82 @@ fun CustomLinkEditor() {
         }
     }
 
+    actions?.let { target ->
+        MadSheet(onDismiss = { actions = null }, title = target.name) {
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+                MadGroup {
+                    MadRow(stringResource(R.string.link_rename), icon = Icons.Rounded.Edit, onClick = { actions = null; renaming = target })
+                    MadDivider(withIcon = true)
+                    MadRow(stringResource(R.string.link_remove), icon = Icons.Rounded.Delete, danger = true, onClick = { actions = null; deleting = target })
+                }
+            }
+        }
+    }
+
     renaming?.let { target ->
         var text by remember(target.id) { mutableStateOf(target.name) }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            title = { Text(stringResource(R.string.link_rename)) },
-            text = {
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it.take(LinkProfiles.MAX_NAME) },
-                    singleLine = true, modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = LinkProfiles.cleanName(text).isNotEmpty(),
-                    onClick = { commit { LinkProfiles.rename(it, target.id, text) }; renaming = null }
-                ) { Text(stringResource(R.string.action_save)) }
-            },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.action_cancel)) } }
-        )
+        MadDialog(
+            onDismiss = { renaming = null },
+            title = stringResource(R.string.link_rename),
+            confirmText = stringResource(R.string.action_save),
+            confirmEnabled = LinkProfiles.cleanName(text).isNotEmpty(),
+            onConfirm = { commit { LinkProfiles.rename(it, target.id, text) }; renaming = null },
+            dismissText = stringResource(R.string.action_cancel)
+        ) {
+            MadTextField(text, { text = it.take(LinkProfiles.MAX_NAME) })
+        }
     }
 
     deleting?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text(stringResource(R.string.link_delete_title, target.name)) },
-            text = { Text(stringResource(R.string.link_delete_body)) },
-            confirmButton = {
-                TextButton(onClick = { commit { LinkProfiles.remove(it, target.id) }; deleting = null }) {
-                    Text(stringResource(R.string.link_remove), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.action_cancel)) } }
+        MadDialog(
+            onDismiss = { deleting = null },
+            title = stringResource(R.string.link_delete_title, target.name),
+            message = stringResource(R.string.link_delete_body),
+            confirmText = stringResource(R.string.link_remove),
+            destructive = true,
+            onConfirm = { commit { LinkProfiles.remove(it, target.id) }; deleting = null },
+            dismissText = stringResource(R.string.action_cancel)
         )
     }
 }
 
 /** One saved link: a tap uses it. Shows the name and a credential-free summary, never the link itself. */
 @Composable
-private fun LinkRow(
-    profile: LinkProfile,
-    active: Boolean,
-    onUse: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
+private fun LinkRow(profile: LinkProfile, active: Boolean, onUse: () -> Unit, onMore: () -> Unit) {
+    val c = Mad.colors
     val parsed = remember(profile.link) { ProxyLink.parse(profile.link) }
-    var menu by remember { mutableStateOf(false) }
-    Surface(
-        onClick = onUse,
-        shape = RoundedCornerShape(22.dp),
-        color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-        border = if (active) BorderStroke(1.5.dp, cs.primary) else null,
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        Modifier.fillMaxWidth()
+            .then(Modifier.madClick(onUse, role = Role.RadioButton))
+            .heightIn(min = Mad.metrics.rowMin).padding(start = 16.dp, top = Mad.metrics.rowPadV, bottom = Mad.metrics.rowPadV, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (active) {
-                CookieBadge(44.dp) { Icon(Icons.Rounded.Check, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(22.dp)) }
-            } else {
-                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Link, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    profile.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (active) cs.onPrimaryContainer else cs.onSurface
-                )
-                Text(
-                    when (parsed) {
-                        is LinkParse.Ok -> ltr(parsed.summary)
-                        is LinkParse.Err -> stringResource(R.string.link_unusable)
-                    },
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (parsed is LinkParse.Err) cs.error else if (active) cs.onPrimaryContainer else cs.onSurfaceVariant
-                )
-            }
-            if (active) {
-                Text(
-                    stringResource(R.string.link_active), style = MaterialTheme.typography.labelMedium,
-                    color = cs.onPrimaryContainer, modifier = Modifier.padding(horizontal = 4.dp)
-                )
-            }
-            Box {
-                IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = null, tint = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant)
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.link_rename)) },
-                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
-                        onClick = { menu = false; onRename() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.link_remove), color = cs.error) },
-                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = cs.error) },
-                        onClick = { menu = false; onDelete() }
-                    )
-                }
-            }
+        Box(Modifier.width(26.dp), contentAlignment = Alignment.CenterStart) {
+            if (active) Icon(Icons.Rounded.Check, null, tint = c.accent, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(profile.name, style = MaterialTheme.typography.bodyLarge, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                when (parsed) {
+                    is LinkParse.Ok -> ltr(parsed.summary)
+                    is LinkParse.Err -> stringResource(R.string.link_unusable)
+                },
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (parsed is LinkParse.Err) c.danger else c.inkSub
+            )
+        }
+        if (active) {
+            Text(stringResource(R.string.link_active), style = MaterialTheme.typography.labelMedium, color = c.accent, modifier = Modifier.padding(horizontal = 6.dp))
+        }
+        Box(Modifier.size(48.dp).madClick(onMore), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.MoreHoriz, null, tint = c.inkSub)
         }
     }
 }
 
 /** The "add a link" sheet: paste (or type), see at once whether the app can use it, give it a name if you like. */
 @Composable
-private fun AddLinkSheet(
-    book: LinkProfileBook,
-    onPasteText: () -> String,
-    onSave: (link: String, name: String) -> Unit
-) {
+private fun AddLinkSheet(book: LinkProfileBook, onPasteText: () -> String, onSave: (link: String, name: String) -> Unit) {
     val ctx = LocalContext.current
     var link by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -340,51 +330,41 @@ private fun AddLinkSheet(
     val canSave = parsed is LinkParse.Ok && duplicate == null && !full
 
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp).navigationBarsPadding().imePadding(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp).navigationBarsPadding().imePadding(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(stringResource(R.string.link_add), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-        OutlinedTextField(
-            value = link,
-            onValueChange = { link = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text(stringResource(R.string.link_label)) },
+        MadTextField(
+            value = link, onChange = { link = it },
+            label = stringResource(R.string.link_label), mono = true, ltrText = true,
             visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
-            isError = parsed is LinkParse.Err,
-            trailingIcon = {
-                TextButton(onClick = { show = !show }) {
-                    Text(stringResource(if (show) R.string.link_hide else R.string.link_show))
-                }
+            error = parsed is LinkParse.Err,
+            trailing = {
+                Text(
+                    stringResource(if (show) R.string.link_hide else R.string.link_show),
+                    style = MaterialTheme.typography.labelLarge, color = Mad.colors.accent,
+                    modifier = Modifier.madClick({ show = !show }).padding(horizontal = 6.dp, vertical = 8.dp)
+                )
             }
         )
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { onPasteText().takeIf { it.isNotEmpty() }?.let { link = it } }) {
-                Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.link_paste))
-            }
-        }
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it.take(LinkProfiles.MAX_NAME) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text(stringResource(R.string.link_name)) },
-            placeholder = { (parsed as? LinkParse.Ok)?.let { Text(LinkProfiles.defaultName(it)) } }
+        MadButton(
+            stringResource(R.string.link_paste),
+            onClick = { onPasteText().takeIf { it.isNotEmpty() }?.let { link = it } },
+            kind = MadButtonKind.Tinted, icon = Icons.Rounded.ContentPaste, compact = true
+        )
+        MadTextField(
+            value = name, onChange = { name = it.take(LinkProfiles.MAX_NAME) },
+            label = stringResource(R.string.link_name),
+            placeholder = (parsed as? LinkParse.Ok)?.let { LinkProfiles.defaultName(it) }
         )
         when {
-            parsed is LinkParse.Err -> HelperText(linkErrorText(ctx, parsed), error = true)
-            duplicate != null -> HelperText(stringResource(R.string.link_dup, duplicate.name), error = true)
-            full -> HelperText(stringResource(R.string.link_full, LinkProfiles.MAX_PROFILES), error = true)
-            parsed is LinkParse.Ok -> HelperText(ltr(parsed.summary))
+            parsed is LinkParse.Err -> MadNotice(linkErrorText(ctx, parsed), tone = MadTone.Danger)
+            duplicate != null -> MadNotice(stringResource(R.string.link_dup, duplicate.name), tone = MadTone.Danger)
+            full -> MadNotice(stringResource(R.string.link_full, LinkProfiles.MAX_PROFILES), tone = MadTone.Danger)
+            parsed is LinkParse.Ok -> MadNotice(ltr(parsed.summary), tone = MadTone.Ok)
         }
-        // update19: say it when the link turns certificate checking off (it still works as before)
-        if (parsed is LinkParse.Ok && ProxyLink.isInsecure(parsed)) HelperText(stringResource(R.string.link_insecure), error = true)
-        Spacer(Modifier.height(4.dp))
-        Button(onClick = { onSave(link.trim(), name) }, enabled = canSave, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.action_save))
-        }
+        // Say it when the link turns certificate checking off (it still works as before).
+        if (parsed is LinkParse.Ok && ProxyLink.isInsecure(parsed)) MadNotice(stringResource(R.string.link_insecure), tone = MadTone.Warn)
+        MadButton(stringResource(R.string.action_save), { onSave(link.trim(), name) }, Modifier.fillMaxWidth(), enabled = canSave)
     }
 }
 

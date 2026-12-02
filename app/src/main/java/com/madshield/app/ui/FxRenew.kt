@@ -2,18 +2,13 @@ package com.madshield.app.ui
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,7 +22,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import com.madshield.app.R
 import com.madshield.app.core.FxClient
 import com.madshield.app.core.FxJson
@@ -36,6 +30,11 @@ import com.madshield.app.core.FxRenewUi
 import com.madshield.app.core.FxReauthCodes
 import com.madshield.app.core.FxReauthGate
 import com.madshield.app.core.FxRuntime
+import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadDialog
+import com.madshield.app.ui.components.MadProgress
+import com.madshield.app.ui.components.MadTextField
+import com.madshield.app.ui.theme.Mad
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -104,56 +103,50 @@ fun FxRenewDialog(accountId: String, client: () -> FxClient, onClose: (renewed: 
     }
 
     val cur = ui
-    AlertDialog(
-        onDismissRequest = {},
-        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-        title = { Text(stringResource(R.string.fx_renew_title)) },
-        text = {
-            Column {
-                when (cur) {
-                    is FxRenewUi.Connecting -> Working(R.string.fx_renew_working)
-                    is FxRenewUi.Submitting -> Working(R.string.fx_renew_submitting)
-                    is FxRenewUi.Verifying -> Working(R.string.fx_renew_verifying)
-                    is FxRenewUi.Captcha -> CaptchaBody(cur) { id, answer ->
-                        // one answer per picture: the flow refuses a second tap, and the picture it was for
-                        if (flow.beginSubmit(id, answer)) {
-                            ui = flow.ui
-                            val op = flow.op
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) { client().reauthAnswer(op, id, answer) }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: FxClient.ApiException) {
-                                    ui = flow.submitFailed(id, e.code, e.message ?: "")
-                                } catch (e: Exception) {
-                                    ui = flow.submitFailed(id, "", e.message ?: e.javaClass.simpleName)
-                                }
-                            }
+    MadDialog(
+        onDismiss = {},
+        dismissable = false,
+        title = stringResource(R.string.fx_renew_title),
+        confirmText = when (cur) {
+            is FxRenewUi.Success -> stringResource(R.string.fx_renew_close)
+            is FxRenewUi.Failed, is FxRenewUi.TimedOut, is FxRenewUi.Cancelled -> stringResource(R.string.action_retry)
+            else -> null
+        },
+        onConfirm = { if (cur is FxRenewUi.Success) onClose(true) else attempt++ },
+        dismissText = if (cur !is FxRenewUi.Success) stringResource(R.string.action_cancel) else null,
+        onDismissClick = { onClose(false) }
+    ) {
+        when (cur) {
+            is FxRenewUi.Connecting -> Working(R.string.fx_renew_working)
+            is FxRenewUi.Submitting -> Working(R.string.fx_renew_submitting)
+            is FxRenewUi.Verifying -> Working(R.string.fx_renew_verifying)
+            is FxRenewUi.Captcha -> CaptchaBody(cur) { id, answer ->
+                // one answer per picture: the flow refuses a second tap, and the picture it was for
+                if (flow.beginSubmit(id, answer)) {
+                    ui = flow.ui
+                    val op = flow.op
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { client().reauthAnswer(op, id, answer) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: FxClient.ApiException) {
+                            ui = flow.submitFailed(id, e.code, e.message ?: "")
+                        } catch (e: Exception) {
+                            ui = flow.submitFailed(id, "", e.message ?: e.javaClass.simpleName)
                         }
                     }
-                    is FxRenewUi.Success -> Text(
-                        stringResource(if (cur.renewed) R.string.fx_renew_done else R.string.fx_renew_still_good),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    is FxRenewUi.Failed -> Text(failureText(cur), color = MaterialTheme.colorScheme.error)
-                    is FxRenewUi.Cancelled -> Text(stringResource(R.string.fx_renew_cancelled), style = MaterialTheme.typography.bodyMedium)
-                    is FxRenewUi.TimedOut -> Text(stringResource(R.string.fx_renew_timed_out), color = MaterialTheme.colorScheme.error)
                 }
             }
-        },
-        confirmButton = {
-            when (cur) {
-                is FxRenewUi.Success -> TextButton(onClick = { onClose(true) }) { Text(stringResource(R.string.fx_renew_close)) }
-                is FxRenewUi.Failed, is FxRenewUi.TimedOut, is FxRenewUi.Cancelled ->
-                    TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.action_retry)) }
-                else -> {}
-            }
-        },
-        dismissButton = {
-            if (cur !is FxRenewUi.Success) TextButton(onClick = { onClose(false) }) { Text(stringResource(R.string.action_cancel)) }
+            is FxRenewUi.Success -> Text(
+                stringResource(if (cur.renewed) R.string.fx_renew_done else R.string.fx_renew_still_good),
+                style = MaterialTheme.typography.bodyMedium, color = Mad.colors.ink
+            )
+            is FxRenewUi.Failed -> Text(failureText(cur), style = MaterialTheme.typography.bodyMedium, color = Mad.colors.danger)
+            is FxRenewUi.Cancelled -> Text(stringResource(R.string.fx_renew_cancelled), style = MaterialTheme.typography.bodyMedium, color = Mad.colors.ink)
+            is FxRenewUi.TimedOut -> Text(stringResource(R.string.fx_renew_timed_out), style = MaterialTheme.typography.bodyMedium, color = Mad.colors.danger)
         }
-    )
+    }
 }
 
 /** Ends operation [op] in the live core without waiting for it (a closing page cannot wait, and must not start a core). */
@@ -162,20 +155,20 @@ private fun cancelRenewal(op: String) {
 }
 
 @Composable
-private fun Working(text: Int) {
-    Text(stringResource(text), style = MaterialTheme.typography.bodyMedium)
+private fun ColumnScope.Working(text: Int) {
+    Text(stringResource(text), style = MaterialTheme.typography.bodyMedium, color = Mad.colors.ink)
     Spacer(Modifier.height(10.dp))
-    LinearProgressIndicator(Modifier.fillMaxWidth())
+    MadProgress(Modifier.fillMaxWidth())
 }
 
 @Composable
-private fun CaptchaBody(pic: FxRenewUi.Captcha, onSend: (id: String, answer: String) -> Unit) {
+private fun ColumnScope.CaptchaBody(pic: FxRenewUi.Captcha, onSend: (id: String, answer: String) -> Unit) {
     Text(
         stringResource(if (pic.another) R.string.fx_renew_another else R.string.fx_renew_captcha),
-        style = MaterialTheme.typography.bodyMedium
+        style = MaterialTheme.typography.bodyMedium, color = Mad.colors.ink
     )
     if (pic.round > 1) {
-        Text(stringResource(R.string.fx_renew_round, pic.round), style = MaterialTheme.typography.labelSmall)
+        Text(stringResource(R.string.fx_renew_round, pic.round), style = MaterialTheme.typography.labelSmall, color = Mad.colors.inkSub)
     }
     val bmp = remember(pic.id) {
         FxJson.dataUrlBytes(pic.image)?.let { b -> runCatching { BitmapFactory.decodeByteArray(b, 0, b.size) }.getOrNull() }
@@ -185,18 +178,17 @@ private fun CaptchaBody(pic: FxRenewUi.Captcha, onSend: (id: String, answer: Str
         Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.height(100.dp))
     }
     var text by remember(pic.id) { mutableStateOf("") }
-    Spacer(Modifier.height(8.dp))
-    OutlinedTextField(
-        value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        label = { Text(stringResource(R.string.fx_renew_field)) },
+    Spacer(Modifier.height(10.dp))
+    MadTextField(
+        text, { text = it }, label = stringResource(R.string.fx_renew_field), ltrText = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
     )
     if (pic.notice.isNotEmpty()) {
-        Spacer(Modifier.height(4.dp))
-        Text(stringResource(R.string.fx_renew_send_failed, pic.notice), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(6.dp))
+        Text(stringResource(R.string.fx_renew_send_failed, pic.notice), color = Mad.colors.danger, style = MaterialTheme.typography.bodySmall)
     }
-    Spacer(Modifier.height(8.dp))
-    Button(enabled = text.isNotBlank(), onClick = { onSend(pic.id, text.trim()) }) { Text(stringResource(R.string.fx_renew_send)) }
+    Spacer(Modifier.height(10.dp))
+    MadButton(stringResource(R.string.fx_renew_send), onClick = { onSend(pic.id, text.trim()) }, enabled = text.isNotBlank())
 }
 
 @Composable

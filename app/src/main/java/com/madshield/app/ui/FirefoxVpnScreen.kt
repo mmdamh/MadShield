@@ -1,27 +1,76 @@
 package com.madshield.app.ui
 
 import android.graphics.BitmapFactory
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.madshield.app.R
 import com.madshield.app.core.*
-import com.madshield.app.ui.components.*
+import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadButtonKind
+import com.madshield.app.ui.components.MadChips
+import com.madshield.app.ui.components.MadDialog
+import com.madshield.app.ui.components.MadDivider
+import com.madshield.app.ui.components.MadGroup
+import com.madshield.app.ui.components.MadMore
+import com.madshield.app.ui.components.MadNotice
+import com.madshield.app.ui.components.MadPad
+import com.madshield.app.ui.components.MadProgress
+import com.madshield.app.ui.components.MadRow
+import com.madshield.app.ui.components.MadScreen
+import com.madshield.app.ui.components.MadSearchField
+import com.madshield.app.ui.components.MadSeg
+import com.madshield.app.ui.components.MadSegments
+import com.madshield.app.ui.components.MadSheet
+import com.madshield.app.ui.components.MadTextField
+import com.madshield.app.ui.components.MadTone
+import com.madshield.app.ui.components.followLayout
+import com.madshield.app.ui.components.madClick
+import com.madshield.app.ui.components.rememberIsForeground
+import com.madshield.app.ui.theme.Mad
+import com.madshield.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -127,105 +176,109 @@ fun FirefoxVpnScreen(onBack: () -> Unit) {
         }
     }
 
-    Scaffold(topBar = { BackTopBar(stringResource(R.string.fx_title), onBack) }) { padding ->
-        Column(
-            Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // The place to exit from is the thing used most, so it comes first (once an account is signed in).
-            if (inBuild && !loading && fatal == null && accounts.isNotEmpty()) {
-                LocationCard(
-                    locations = locations,
-                    selected = status?.selection ?: "",
-                    busy = busy,
-                    onPick = { code ->
-                        launchCall { it.setLocation(code) }
-                        // show the choice at once; the next status read confirms it
-                        status = status?.copy(selection = code)
-                    }
-                )
-                status?.takeIf { it.exitCountry.isNotEmpty() }?.let {
-                    HelperText(stringResource(R.string.fx_exit_now, listOf(it.exitCity, it.exitCountry).filter { s -> s.isNotEmpty() }.joinToString(", ")))
+    MadScreen(title = stringResource(R.string.fx_title), onBack = onBack) {
+        // The place to exit from is the thing used most, so it comes first (once an account is signed in).
+        if (inBuild && !loading && fatal == null && accounts.isNotEmpty()) {
+            LocationGroup(
+                locations = locations,
+                selected = status?.selection ?: "",
+                busy = busy,
+                exitNow = status?.takeIf { it.exitCountry.isNotEmpty() }?.let {
+                    stringResource(R.string.fx_exit_now, listOf(it.exitCity, it.exitCountry).filter { s -> s.isNotEmpty() }.joinToString(", "))
+                },
+                onPick = { code ->
+                    launchCall { it.setLocation(code) }
+                    // show the choice at once; the next status read confirms it
+                    status = status?.copy(selection = code)
+                }
+            )
+        }
+        Column(Modifier.padding(horizontal = 4.dp)) {
+            MadMore(stringResource(R.string.fx_intro))
+            MadMore(stringResource(R.string.fx_privacy))
+        }
+        if (inBuild) {
+            val connectionRuns = FxRuntime.endpoint != null && !FxSession.ownsCore
+            /** This page's own core restarts with the new choice; a sign-in under way starts again. */
+            fun restartPageCore() {
+                if (FxSession.ownsCore) {
+                    signIn = null; signInError = null
+                    scope.launch { withContext(Dispatchers.IO) { FxSession.release() }; reload++ }
                 }
             }
-            InfoHint(stringResource(R.string.fx_intro))
-            InfoHint(stringResource(R.string.fx_privacy))
-            if (inBuild) {
-                val connectionRuns = FxRuntime.endpoint != null && !FxSession.ownsCore
-                /** This page's own core restarts with the new choice; a sign-in under way starts again. */
-                fun restartPageCore() {
-                    if (FxSession.ownsCore) {
-                        signIn = null; signInError = null
-                        scope.launch { withContext(Dispatchers.IO) { FxSession.release() }; reload++ }
-                    }
-                }
-                HelloSplitCard(split, running = connectionRuns) { v ->
-                    split = v
-                    FxTricks.setHelloSplit(ctx, v)
-                    restartPageCore()
-                }
-                SpeedCard(
-                    sessions, transport, running = connectionRuns,
-                    onSessions = { n -> sessions = n; FxTricks.setSessions(ctx, n) },
-                    onTransport = { v -> transport = v; FxTricks.setTransport(ctx, v) }
-                )
-                RelayCard(relayText, relayBad, running = connectionRuns, onText = { relayText = it; relayBad = false }) {
-                    if (FxTricks.setRelay(ctx, relayText)) { relayText = FxTricks.relay(ctx).orEmpty(); relayBad = false; restartPageCore() }
-                    else relayBad = true
-                }
+            HelloSplitGroup(split, running = connectionRuns) { v ->
+                split = v
+                FxTricks.setHelloSplit(ctx, v)
+                restartPageCore()
             }
+            SpeedGroup(
+                sessions, transport, running = connectionRuns,
+                onSessions = { n -> sessions = n; FxTricks.setSessions(ctx, n) },
+                onTransport = { v -> transport = v; FxTricks.setTransport(ctx, v) }
+            )
+            RelayGroup(relayText, relayBad, running = connectionRuns, onText = { relayText = it; relayBad = false }) {
+                if (FxTricks.setRelay(ctx, relayText)) { relayText = FxTricks.relay(ctx).orEmpty(); relayBad = false; restartPageCore() }
+                else relayBad = true
+            }
+        }
 
-            when {
-                !inBuild -> HelperText(stringResource(R.string.fx_engine_missing), error = true)
-                loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text(stringResource(R.string.fx_starting), style = MaterialTheme.typography.bodyMedium)
+        when {
+            !inBuild -> MadNotice(stringResource(R.string.fx_engine_missing), tone = MadTone.Danger)
+            loading -> MadGroup {
+                MadPad {
+                    Text(stringResource(R.string.fx_starting), style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.inkSub)
+                    MadProgress(Modifier.fillMaxWidth().padding(top = 12.dp))
                 }
-                fatal != null -> SectionCard(stringResource(R.string.fx_title)) {
-                    HelperText(stringResource(R.string.fx_start_failed, fatal ?: ""), error = true)
-                    Spacer(Modifier.height(8.dp))
-                    FilledTonalButton(onClick = { reload++ }) { Text(stringResource(R.string.fx_retry)) }
+            }
+            fatal != null -> MadGroup(header = stringResource(R.string.fx_title)) {
+                MadPad {
+                    MadNotice(stringResource(R.string.fx_start_failed, fatal ?: ""), tone = MadTone.Danger)
+                    MadButton(stringResource(R.string.fx_retry), onClick = { reload++ }, kind = MadButtonKind.Tinted, modifier = Modifier.padding(top = 12.dp))
                 }
-                else -> {
-                    val account = accounts.firstOrNull() // one account only: the app never adds or switches between accounts
-                    val si = signIn
-                    if (account == null) {
-                        SignInCard(
-                            signIn = si, error = signInError, busy = busy,
-                            onBrowser = { signInError = null; webSignIn = true },
-                            onStart = { email, password ->
-                                signInError = null
-                                scope.launch {
-                                    busy = true
-                                    try { signIn = withContext(Dispatchers.IO) { FxSession.ensure(ctx).client().signInStart(email.trim(), password) } }
-                                    catch (e: Exception) { signInError = e.message ?: e.javaClass.simpleName }
-                                    finally { busy = false }
-                                }
-                            },
-                            onAnswer = { value ->
-                                val id = si?.id ?: return@SignInCard
-                                signInError = null
-                                scope.launch {
-                                    busy = true
-                                    try { signIn = withContext(Dispatchers.IO) { FxSession.ensure(ctx).client().signInAnswer(id, value.trim()) } }
-                                    catch (e: Exception) { signInError = e.message ?: e.javaClass.simpleName }
-                                    finally { busy = false }
-                                }
-                            },
-                            onCancel = {
-                                val id = si?.id
-                                signIn = null; signInError = null
-                                if (id != null) launchCall { it.signInCancel(id) }
+            }
+            else -> {
+                val account = accounts.firstOrNull() // one account only: the app never adds or switches between accounts
+                val si = signIn
+                if (account == null) {
+                    SignInGroup(
+                        signIn = si, error = signInError, busy = busy,
+                        onBrowser = { signInError = null; webSignIn = true },
+                        onStart = { email, password ->
+                            signInError = null
+                            scope.launch {
+                                busy = true
+                                try { signIn = withContext(Dispatchers.IO) { FxSession.ensure(ctx).client().signInStart(email.trim(), password) } }
+                                catch (e: Exception) { signInError = e.message ?: e.javaClass.simpleName }
+                                finally { busy = false }
                             }
+                        },
+                        onAnswer = { value ->
+                            val id = si?.id ?: return@SignInGroup
+                            signInError = null
+                            scope.launch {
+                                busy = true
+                                try { signIn = withContext(Dispatchers.IO) { FxSession.ensure(ctx).client().signInAnswer(id, value.trim()) } }
+                                catch (e: Exception) { signInError = e.message ?: e.javaClass.simpleName }
+                                finally { busy = false }
+                            }
+                        },
+                        onCancel = {
+                            val id = si?.id
+                            signIn = null; signInError = null
+                            if (id != null) launchCall { it.signInCancel(id) }
+                        }
+                    )
+                } else {
+                    AccountGroup(account, status, onRenew = { renewing = true }, onRemove = { confirmRemove = true })
+                    if (FxRuntime.endpoint != null && !FxSession.ownsCore) {
+                        Text(
+                            stringResource(R.string.fx_vpn_running_note),
+                            style = MaterialTheme.typography.bodySmall.followLayout(), color = Mad.colors.inkSub,
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
-                    } else {
-                        AccountCard(account, status, onRenew = { renewing = true }, onRemove = { confirmRemove = true })
-                        if (FxRuntime.endpoint != null && !FxSession.ownsCore) HelperText(stringResource(R.string.fx_vpn_running_note))
                     }
                 }
             }
-            Spacer(Modifier.height(NavClearance))
         }
     }
 
@@ -247,27 +300,27 @@ fun FirefoxVpnScreen(onBack: () -> Unit) {
     }
     if (confirmRemove) {
         val id = accounts.firstOrNull()?.id
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            title = { Text(stringResource(R.string.fx_remove_title)) },
-            text = { Text(stringResource(R.string.fx_remove_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmRemove = false
-                    if (id != null) {
-                        scope.launch {
-                            busy = true
-                            try {
-                                withContext(Dispatchers.IO) { FxSession.ensure(ctx).client().removeAccount(id) }
-                                refresh(withLocations = true)
-                            } catch (e: Exception) {
-                                signInError = e.message ?: e.javaClass.simpleName
-                            } finally { busy = false }
-                        }
+        MadDialog(
+            onDismiss = { confirmRemove = false },
+            title = stringResource(R.string.fx_remove_title),
+            message = stringResource(R.string.fx_remove_text),
+            confirmText = stringResource(R.string.fx_remove),
+            destructive = true,
+            dismissText = stringResource(R.string.action_cancel),
+            onConfirm = {
+                confirmRemove = false
+                if (id != null) {
+                    scope.launch {
+                        busy = true
+                        try {
+                            withContext(Dispatchers.IO) { FxSession.ensure(ctx).client().removeAccount(id) }
+                            refresh(withLocations = true)
+                        } catch (e: Exception) {
+                            signInError = e.message ?: e.javaClass.simpleName
+                        } finally { busy = false }
                     }
-                }) { Text(stringResource(R.string.fx_remove)) }
-            },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.action_cancel)) } }
+                }
+            }
         )
     }
 }
@@ -275,7 +328,7 @@ fun FirefoxVpnScreen(onBack: () -> Unit) {
 // ------------------------------------------------------------------------------------------------ sign-in
 
 @Composable
-private fun SignInCard(
+private fun SignInGroup(
     signIn: FxSignIn?,
     error: String?,
     busy: Boolean,
@@ -284,76 +337,69 @@ private fun SignInCard(
     onAnswer: (String) -> Unit,
     onCancel: () -> Unit
 ) {
-    SectionCard(stringResource(R.string.fx_signin_title)) {
-        val step = signIn?.step
-        if (signIn == null || step == FxStep.FAILED || step == FxStep.CANCELLED) {
-            // Mozilla's bot check refuses a password sent from the app (HTTP 406); its own page, in a browser engine, passes it
-            Button(enabled = !busy, onClick = onBrowser, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.fx_web_button)) }
-            HelperText(stringResource(R.string.fx_web_hint))
-            var usePassword by remember { mutableStateOf(false) }
-            if (!usePassword) {
-                TextButton(onClick = { usePassword = true }) { Text(stringResource(R.string.fx_web_password_toggle)) }
-                return@SectionCard
-            }
-            var email by remember { mutableStateOf("") }
-            var password by remember { mutableStateOf("") }
-            OutlinedTextField(
-                value = email, onValueChange = { email = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.fx_email)) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = password, onValueChange = { password = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.fx_password)) },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
-            )
-            (signIn?.takeIf { it.step == FxStep.FAILED }?.let { it.error.ifEmpty { it.message } } ?: error)?.let {
-                HelperText(stringResource(R.string.fx_signin_failed, it), error = true)
-            }
-            Spacer(Modifier.height(10.dp))
-            Button(
-                enabled = !busy && email.contains('@') && password.isNotEmpty(),
-                onClick = { val p = password; password = ""; onStart(email, p) }
-            ) { Text(stringResource(R.string.fx_signin)) }
-        } else {
-            val info = when (step) {
-                FxStep.EMAIL_CODE -> R.string.fx_step_email_code
-                FxStep.TOTP -> R.string.fx_step_totp
-                FxStep.UNBLOCK_CODE -> R.string.fx_step_unblock
-                FxStep.CAPTCHA -> R.string.fx_step_captcha
-                FxStep.EMAIL_LINK -> R.string.fx_step_link
-                else -> R.string.fx_step_working
-            }
-            Text(stringResource(info), style = MaterialTheme.typography.bodyMedium)
-            if (step == FxStep.CAPTCHA) {
-                val bmp = remember(signIn.captcha) {
-                    FxJson.dataUrlBytes(signIn.captcha)?.let { b -> runCatching { BitmapFactory.decodeByteArray(b, 0, b.size) }.getOrNull() }
+    MadGroup(header = stringResource(R.string.fx_signin_title)) {
+        MadPad {
+            val step = signIn?.step
+            if (signIn == null || step == FxStep.FAILED || step == FxStep.CANCELLED) {
+                // Mozilla's bot check refuses a password sent from the app (HTTP 406); its own page, in a browser engine, passes it
+                MadButton(stringResource(R.string.fx_web_button), onClick = onBrowser, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                MadMore(stringResource(R.string.fx_web_hint), Modifier.padding(top = 4.dp))
+                var usePassword by remember { mutableStateOf(false) }
+                if (!usePassword) {
+                    MadButton(stringResource(R.string.fx_web_password_toggle), onClick = { usePassword = true }, kind = MadButtonKind.Plain, compact = true)
+                } else {
+                    var email by remember { mutableStateOf("") }
+                    var password by remember { mutableStateOf("") }
+                    MadTextField(
+                        email, { email = it }, label = stringResource(R.string.fx_email), ltrText = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.padding(top = 8.dp)
+                    )
+                    MadTextField(
+                        password, { password = it }, label = stringResource(R.string.fx_password), ltrText = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.padding(top = 10.dp)
+                    )
+                    (signIn?.takeIf { it.step == FxStep.FAILED }?.let { it.error.ifEmpty { it.message } } ?: error)?.let {
+                        MadNotice(stringResource(R.string.fx_signin_failed, it), Modifier.padding(top = 10.dp), tone = MadTone.Danger)
+                    }
+                    MadButton(
+                        stringResource(R.string.fx_signin),
+                        onClick = { val p = password; password = ""; onStart(email, p) },
+                        enabled = !busy && email.contains('@') && password.isNotEmpty(),
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
                 }
-                if (bmp != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.height(100.dp))
-                }
-            }
-            if (step != null && step.needsInput) {
-                var code by remember(signIn.id, step) { mutableStateOf("") }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = code, onValueChange = { code = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.fx_code)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = if (step == FxStep.CAPTCHA) KeyboardType.Text else KeyboardType.Number)
-                )
-                if (signIn.error.isNotEmpty()) HelperText(signIn.error, error = true)
-                Spacer(Modifier.height(10.dp))
-                Button(enabled = !busy && code.isNotBlank(), onClick = { onAnswer(code) }) { Text(stringResource(R.string.fx_continue)) }
             } else {
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                val info = when (step) {
+                    FxStep.EMAIL_CODE -> R.string.fx_step_email_code
+                    FxStep.TOTP -> R.string.fx_step_totp
+                    FxStep.UNBLOCK_CODE -> R.string.fx_step_unblock
+                    FxStep.CAPTCHA -> R.string.fx_step_captcha
+                    FxStep.EMAIL_LINK -> R.string.fx_step_link
+                    else -> R.string.fx_step_working
+                }
+                Text(stringResource(info), style = MaterialTheme.typography.bodyMedium.followLayout(), color = Mad.colors.ink)
+                if (step == FxStep.CAPTCHA) {
+                    val bmp = remember(signIn.captcha) {
+                        FxJson.dataUrlBytes(signIn.captcha)?.let { b -> runCatching { BitmapFactory.decodeByteArray(b, 0, b.size) }.getOrNull() }
+                    }
+                    if (bmp != null) Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.padding(top = 8.dp).height(100.dp))
+                }
+                if (step != null && step.needsInput) {
+                    var code by remember(signIn.id, step) { mutableStateOf("") }
+                    MadTextField(
+                        code, { code = it }, label = stringResource(R.string.fx_code), ltrText = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = if (step == FxStep.CAPTCHA) KeyboardType.Text else KeyboardType.Number),
+                        modifier = Modifier.padding(top = 10.dp)
+                    )
+                    if (signIn.error.isNotEmpty()) MadNotice(signIn.error, Modifier.padding(top = 10.dp), tone = MadTone.Danger)
+                    MadButton(stringResource(R.string.fx_continue), onClick = { onAnswer(code) }, enabled = !busy && code.isNotBlank(), modifier = Modifier.padding(top = 12.dp))
+                } else {
+                    MadProgress(Modifier.fillMaxWidth().padding(top = 12.dp))
+                }
+                error?.let { MadNotice(it, Modifier.padding(top = 10.dp), tone = MadTone.Danger) }
+                MadButton(stringResource(R.string.action_cancel), onClick = onCancel, kind = MadButtonKind.Plain, compact = true, modifier = Modifier.padding(top = 8.dp))
             }
-            error?.let { HelperText(it, error = true) }
-            Spacer(Modifier.height(8.dp))
-            TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
         }
     }
 }
@@ -361,73 +407,75 @@ private fun SignInCard(
 // ------------------------------------------------------------------------------------------------ account
 
 @Composable
-private fun AccountCard(account: FxAccount, status: FxStatus?, onRenew: () -> Unit, onRemove: () -> Unit) {
-    SectionCard(stringResource(R.string.fx_account)) {
-        Text(stringResource(R.string.fx_signed_in_as, account.email), style = MaterialTheme.typography.titleSmall)
-        if (account.status.isNotEmpty()) HelperText(stringResource(R.string.fx_account_status, account.status))
-        Spacer(Modifier.height(12.dp))
-        Text(stringResource(R.string.fx_quota), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(6.dp))
-        when {
-            account.unlimited -> Text(stringResource(R.string.fx_quota_unlimited), style = MaterialTheme.typography.bodyMedium)
-            account.limitBytes > 0 -> {
-                LinearProgressIndicator(
-                    progress = { (account.usedBytes.toFloat() / account.limitBytes.toFloat()).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(4.dp))
+private fun AccountGroup(account: FxAccount, status: FxStatus?, onRenew: () -> Unit, onRemove: () -> Unit) {
+    val c = Mad.colors
+    MadGroup(header = stringResource(R.string.fx_account)) {
+        MadPad {
+            Text(stringResource(R.string.fx_signed_in_as, account.email), style = MaterialTheme.typography.titleSmall.followLayout(), color = c.ink)
+            if (account.status.isNotEmpty()) {
                 Text(
-                    stringResource(R.string.fx_quota_used, fmtBytes(account.usedBytes), fmtBytes(account.limitBytes)),
-                    style = MaterialTheme.typography.bodyMedium
+                    stringResource(R.string.fx_account_status, account.status),
+                    style = MaterialTheme.typography.bodySmall.followLayout(), color = c.inkSub, modifier = Modifier.padding(top = 2.dp)
                 )
-                if (account.resetAt.length >= 10) HelperText(stringResource(R.string.fx_quota_resets, account.resetAt.take(10)))
-            }
-            else -> HelperText(stringResource(R.string.fx_quota_unknown))
-        }
-        status?.let {
-            if (it.downBytes + it.upBytes > 0) {
-                HelperText("↓ ${fmtBytes(it.downBytes)}   ↑ ${fmtBytes(it.upBytes)}")
             }
         }
-        Spacer(Modifier.height(8.dp))
-        FilledTonalButton(onClick = onRenew) { Text(stringResource(R.string.fx_renew_button)) }
-        HelperText(stringResource(R.string.fx_renew_hint))
-        TextButton(onClick = onRemove) { Text(stringResource(R.string.fx_remove), color = MaterialTheme.colorScheme.error) }
+        MadDivider()
+        MadPad {
+            Text(stringResource(R.string.fx_quota), style = MaterialTheme.typography.bodyLarge.followLayout(), color = c.ink)
+            when {
+                account.unlimited -> Text(stringResource(R.string.fx_quota_unlimited), style = MaterialTheme.typography.bodyMedium, color = c.inkSub, modifier = Modifier.padding(top = 6.dp))
+                account.limitBytes > 0 -> {
+                    LinearProgressIndicator(
+                        progress = { (account.usedBytes.toFloat() / account.limitBytes.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(6.dp).clip(CircleShape),
+                        color = c.accent, trackColor = c.accentSoft
+                    )
+                    Text(
+                        stringResource(R.string.fx_quota_used, fmtBytes(account.usedBytes), fmtBytes(account.limitBytes)),
+                        style = MaterialTheme.typography.bodyMedium.tabular(), color = c.ink, modifier = Modifier.padding(top = 8.dp)
+                    )
+                    if (account.resetAt.length >= 10) {
+                        Text(stringResource(R.string.fx_quota_resets, account.resetAt.take(10)), style = MaterialTheme.typography.bodySmall, color = c.inkSub, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+                else -> Text(stringResource(R.string.fx_quota_unknown), style = MaterialTheme.typography.bodyMedium, color = c.inkSub, modifier = Modifier.padding(top = 6.dp))
+            }
+            status?.let {
+                if (it.downBytes + it.upBytes > 0) {
+                    Text("↓ ${fmtBytes(it.downBytes)}   ↑ ${fmtBytes(it.upBytes)}", style = MaterialTheme.typography.bodySmall.tabular(), color = c.inkSub, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+        MadDivider()
+        MadRow(stringResource(R.string.fx_renew_button), subtitle = stringResource(R.string.fx_renew_hint), onClick = onRenew)
+        MadDivider()
+        MadRow(stringResource(R.string.fx_remove), danger = true, chevron = false, onClick = onRemove)
     }
 }
 
 /** Shows the chosen location; a tap opens the list of every location with a search box. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LocationCard(locations: List<FxLocation>?, selected: String, busy: Boolean, onPick: (String) -> Unit) {
+private fun LocationGroup(locations: List<FxLocation>?, selected: String, busy: Boolean, exitNow: String?, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    SectionCard(stringResource(R.string.fx_location)) {
+    MadGroup(
+        header = stringResource(R.string.fx_location),
+        footer = listOfNotNull(exitNow, if (!locations.isNullOrEmpty()) stringResource(R.string.fx_location_note) else null).joinToString("\n").ifEmpty { null }
+    ) {
         when {
-            locations == null -> HelperText(stringResource(R.string.fx_location_loading))
-            locations.isEmpty() -> HelperText(stringResource(R.string.fx_location_none))
+            locations == null -> MadPad { Text(stringResource(R.string.fx_location_loading), style = MaterialTheme.typography.bodyMedium, color = Mad.colors.inkSub) }
+            locations.isEmpty() -> MadPad { Text(stringResource(R.string.fx_location_none), style = MaterialTheme.typography.bodyMedium, color = Mad.colors.inkSub) }
             else -> {
                 // "" (or the recommended entry) is the core's own choice
                 val current = locations.firstOrNull { l -> if (selected.isEmpty()) l.recommended else selected.equals(l.code, ignoreCase = true) }
-                Surface(
-                    onClick = { open = true }, enabled = !busy, shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(current?.let { flagEmoji(it.code) }.orEmpty().ifEmpty { "🌐" }, style = MaterialTheme.typography.headlineSmall)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                current?.let { it.name + if (it.city.isNotEmpty()) " · ${it.city}" else "" } ?: stringResource(R.string.fx_location_recommended),
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                            if (current?.recommended == true) Text(stringResource(R.string.fx_location_recommended), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                        Text(stringResource(R.string.fx_location_change), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-                HelperText(stringResource(R.string.fx_location_note))
+                MadRow(
+                    current?.let { it.name + if (it.city.isNotEmpty()) " · ${it.city}" else "" } ?: stringResource(R.string.fx_location_recommended),
+                    subtitle = if (current?.recommended == true) stringResource(R.string.fx_location_recommended) else null,
+                    value = stringResource(R.string.fx_location_change),
+                    leadingFlag = current?.let { flagEmoji(it.code) }.orEmpty().ifEmpty { "🌐" },
+                    enabled = !busy, onClick = { open = true }
+                )
                 if (open) {
-                    ModalBottomSheet(onDismissRequest = { open = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+                    MadSheet(onDismiss = { open = false }, title = stringResource(R.string.fx_location_choose), fullHeight = true) {
                         LocationSheet(locations, selected, onPick = { code -> open = false; onPick(code) })
                     }
                 }
@@ -436,40 +484,41 @@ private fun LocationCard(locations: List<FxLocation>?, selected: String, busy: B
     }
 }
 
-/** Every location as a list: flag, name, city, ping, and a radio; the search box filters by name, city or code. */
+/** Every location as a list: flag, name, city, ping, and a check; the search box filters by name, city or code. */
 @Composable
 private fun LocationSheet(locations: List<FxLocation>, selected: String, onPick: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     val shown = remember(locations, query) { filterLocations(locations, query) }
-    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
-        Text(stringResource(R.string.fx_location_choose), style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(stringResource(R.string.fx_location_search)) }
-        )
-        Spacer(Modifier.height(8.dp))
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 520.dp)) {
+    val c = Mad.colors
+    Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 16.dp)) {
+        MadSearchField(query, { query = it }, stringResource(R.string.fx_location_search))
+        Spacer(Modifier.size(10.dp))
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(shown, key = { it.code + "/" + it.city }) { l ->
                 val isSel = if (selected.isEmpty()) l.recommended else selected.equals(l.code, ignoreCase = true)
                 Row(
-                    Modifier.fillMaxWidth().clickable { onPick(if (l.recommended) "" else l.code) }.padding(vertical = 10.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .madClick({ onPick(if (l.recommended) "" else l.code) }, role = Role.RadioButton)
+                        .semantics { this.selected = isSel }
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(flagEmoji(l.code).ifEmpty { "🌐" }, style = MaterialTheme.typography.headlineSmall)
-                    Spacer(Modifier.width(14.dp))
+                    Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
+                        Text(flagEmoji(l.code).ifEmpty { "🌐" }, style = MaterialTheme.typography.titleLarge)
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(l.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(l.name, style = MaterialTheme.typography.bodyLarge.followLayout(), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val sub = listOf(l.city, if (l.recommended) stringResource(R.string.fx_location_recommended) else "").filter { it.isNotEmpty() }.joinToString(" · ")
-                        if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall.followLayout(), color = c.inkSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (l.pingMs > 0) {
-                        Text("${l.pingMs} ms", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(10.dp))
+                    if (l.pingMs > 0) Text("${l.pingMs} ms", style = MaterialTheme.typography.labelMedium.tabular(), color = c.inkSub)
+                    Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                        if (isSel) Icon(Icons.Rounded.Check, null, tint = c.accent, modifier = Modifier.size(20.dp))
                     }
-                    RadioButton(selected = isSel, onClick = null)
                 }
             }
+            item(key = "end") { Spacer(Modifier.navigationBarsPadding().size(24.dp)) }
         }
     }
 }
@@ -480,55 +529,57 @@ private fun fmtBytes(b: Long): String = when {
     else -> String.format(java.util.Locale.US, "%d KB", b / 1024)
 }
 
+/** A footer made of the group's own explanation and, only while a connection is running, the note that it applies next time. */
+@Composable
+private fun footerWith(sub: String, running: Boolean): String =
+    if (running) sub + "\n" + stringResource(R.string.fx_split_running) else sub
+
 /**
  * Speed options for a network that slows the connection to Mozilla down: more parallel sessions (each new connection takes
  * the next one) and HTTP/3 instead of HTTP/2. Read when a connection's core starts; no sign-in needs them.
  */
 @Composable
-private fun SpeedCard(
+private fun SpeedGroup(
     sessions: Int, transport: FxTransport, running: Boolean,
     onSessions: (Int) -> Unit, onTransport: (FxTransport) -> Unit
 ) {
-    SectionCard(stringResource(R.string.fx_speed_title)) {
-        Text(stringResource(R.string.fx_speed_sessions), style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(6.dp))
-        SegmentedChoice(
-            options = (FxSessions.MIN..FxSessions.MAX).map { it.toString() to it },
-            selected = sessions,
-            onSelect = onSessions
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(stringResource(R.string.fx_speed_transport), style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(6.dp))
-        SegmentedChoice(
-            options = listOf(
-                stringResource(R.string.fx_speed_h2) to FxTransport.H2,
-                stringResource(R.string.fx_speed_h3) to FxTransport.H3
-            ),
-            selected = transport,
-            onSelect = onTransport
-        )
-        HelperText(stringResource(R.string.fx_speed_sub))
-        if (running) HelperText(stringResource(R.string.fx_split_running))
+    MadGroup(header = stringResource(R.string.fx_speed_title), footer = footerWith(stringResource(R.string.fx_speed_sub), running)) {
+        MadPad {
+            Text(stringResource(R.string.fx_speed_sessions), style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink, modifier = Modifier.padding(bottom = 10.dp))
+            MadSegments(
+                options = (FxSessions.MIN..FxSessions.MAX).map { MadSeg(it, it.toString()) },
+                selected = sessions, onSelect = onSessions, label = stringResource(R.string.fx_speed_sessions)
+            )
+        }
+        MadDivider()
+        MadPad {
+            Text(stringResource(R.string.fx_speed_transport), style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink, modifier = Modifier.padding(bottom = 10.dp))
+            MadSegments(
+                options = listOf(
+                    MadSeg(FxTransport.H2, stringResource(R.string.fx_speed_h2)),
+                    MadSeg(FxTransport.H3, stringResource(R.string.fx_speed_h3))
+                ),
+                selected = transport, onSelect = onTransport, label = stringResource(R.string.fx_speed_transport)
+            )
+        }
     }
 }
 
 /** How the TLS hello of the core's connections to Mozilla goes out (see [FxHelloSplit]). Read when a core starts. */
 @Composable
-private fun HelloSplitCard(selected: FxHelloSplit, running: Boolean, onPick: (FxHelloSplit) -> Unit) {
-    SectionCard(stringResource(R.string.fx_split_title)) {
-        SegmentedChoice(
-            options = listOf(
-                stringResource(R.string.fx_split_sni) to FxHelloSplit.SNI,
-                stringResource(R.string.fx_split_first) to FxHelloSplit.FIRST_BYTE,
-                stringResource(R.string.fx_split_record) to FxHelloSplit.RECORD,
-                stringResource(R.string.fx_split_off) to FxHelloSplit.OFF
-            ),
-            selected = selected,
-            onSelect = onPick
-        )
-        HelperText(stringResource(R.string.fx_split_sub))
-        if (running) HelperText(stringResource(R.string.fx_split_running))
+private fun HelloSplitGroup(selected: FxHelloSplit, running: Boolean, onPick: (FxHelloSplit) -> Unit) {
+    MadGroup(header = stringResource(R.string.fx_split_title), footer = footerWith(stringResource(R.string.fx_split_sub), running)) {
+        MadPad {
+            MadChips(
+                options = listOf(
+                    MadSeg(FxHelloSplit.SNI, stringResource(R.string.fx_split_sni)),
+                    MadSeg(FxHelloSplit.FIRST_BYTE, stringResource(R.string.fx_split_first)),
+                    MadSeg(FxHelloSplit.RECORD, stringResource(R.string.fx_split_record)),
+                    MadSeg(FxHelloSplit.OFF, stringResource(R.string.fx_split_off))
+                ),
+                selected = selected, onSelect = onPick
+            )
+        }
     }
 }
 
@@ -537,17 +588,15 @@ private fun HelloSplitCard(selected: FxHelloSplit, running: Boolean, onPick: (Fx
  * Read when a core starts. The relay sees the account's access token: only an address the user controls belongs here.
  */
 @Composable
-private fun RelayCard(text: String, bad: Boolean, running: Boolean, onText: (String) -> Unit, onSave: () -> Unit) {
-    SectionCard(stringResource(R.string.fx_relay_title)) {
-        OutlinedTextField(
-            value = text, onValueChange = onText, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.fx_relay_field)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
-        )
-        if (bad) HelperText(stringResource(R.string.fx_relay_bad), error = true)
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = onSave) { Text(stringResource(R.string.fx_relay_save)) }
-        HelperText(stringResource(R.string.fx_relay_sub))
-        if (running) HelperText(stringResource(R.string.fx_split_running))
+private fun RelayGroup(text: String, bad: Boolean, running: Boolean, onText: (String) -> Unit, onSave: () -> Unit) {
+    MadGroup(header = stringResource(R.string.fx_relay_title), footer = footerWith(stringResource(R.string.fx_relay_sub), running)) {
+        MadPad {
+            MadTextField(
+                text, onText, label = stringResource(R.string.fx_relay_field), ltrText = true, error = bad,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+            )
+            if (bad) MadNotice(stringResource(R.string.fx_relay_bad), Modifier.padding(top = 10.dp), tone = MadTone.Danger)
+            MadButton(stringResource(R.string.fx_relay_save), onClick = onSave, modifier = Modifier.padding(top = 12.dp))
+        }
     }
 }
