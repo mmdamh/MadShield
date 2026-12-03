@@ -936,6 +936,7 @@ jobs:
   # Publishing is a separate job on purpose: it is the only one allowed to write to the repository,
   # and it never sees the signing key or the source tree, only the finished APK.
   release:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/test/')
     needs: build-apk
     runs-on: ubuntu-24.04
     permissions:
