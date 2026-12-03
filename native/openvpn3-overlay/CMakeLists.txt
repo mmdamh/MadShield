@@ -24,7 +24,7 @@ target_include_directories(madshield_openvpn PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/client
 )
-target_link_libraries(madshield_openvpn PRIVATE madshield_openvpn_xkey log android)
+target_link_libraries(madshield_openvpn madshield_openvpn_xkey log android)
 add_core_dependencies(madshield_openvpn)
 
 set_target_properties(madshield_openvpn PROPERTIES
