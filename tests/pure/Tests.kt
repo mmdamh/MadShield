@@ -2659,4 +2659,73 @@ private fun backupTests() {
     check("backup: a restore writes only keys the app knows, each with its own type", store.contains("backupStringKeys[e.key]") && store.contains("backupSetKeys[e.key]") && store.contains("PrefType.LONG -> Unit"))
     check("backup: the usage-running check keeps the service's file safe", java.io.File(System.getenv("MADSHIELD_ROOT") ?: ".", "app/src/main/java/com/madshield/app/core/BackupStore.kt").readText().contains("if (!allowUsage)"))
 
+    // ---- Standalone WireGuard profile import and sing-box endpoint generation
+    val wgKey = java.util.Base64.getEncoder().encodeToString(ByteArray(32))
+    val wgKey2 = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
+    val wgConf = """
+        # Proton WireGuard profile
+        [Interface]
+        PrivateKey = $wgKey
+        Address = 10.2.0.2/32, fd00::2/128
+        DNS = 10.2.0.1, 1.1.1.1
+        MTU = 1420
+        ListenPort = 51820
+        Table = off
+        PostUp = iptables -A FORWARD -j ACCEPT
+
+        [Peer]
+        PublicKey = $wgKey
+        PresharedKey = $wgKey
+        AllowedIPs = 0.0.0.0/0, ::/0
+        Endpoint = 198.51.100.7:51820
+        PersistentKeepalive = 25
+        Reserved = 0, 0, 0
+
+        [Peer]
+        PublicKey = $wgKey2
+        AllowedIPs = 192.0.2.0/24
+        Endpoint = [2001:db8::1]:443
+    """.trimIndent()
+    val wgParsed = WireGuardConfigParser.parse(wgConf)
+    check("WireGuard: valid Proton-style config parses with multi-peer, DNS, MTU and IPv6", wgParsed is WireGuardParseResult.Ok &&
+        wgParsed.config.peers.size == 2 && wgParsed.config.dnsServers == listOf("10.2.0.1", "1.1.1.1") &&
+        wgParsed.config.peers[1].endpointHost == "2001:db8::1")
+    check("WireGuard: wg-quick hooks are accepted as inert data and never executed",
+        wgParsed is WireGuardParseResult.Ok && wgParsed.config.addresses.size == 2)
+    check("WireGuard: invalid key length is rejected",
+        WireGuardConfigParser.parse(wgConf.replace(wgKey, "AAAA")) is WireGuardParseResult.Error)
+    val hostWithoutDns = WireGuardConfigParser.parse(
+        wgConf.replace("198.51.100.7:51820", "wg.example:51820").replace("DNS = 10.2.0.1, 1.1.1.1", "")
+    ) as? WireGuardParseResult.Ok
+    check("WireGuard: hostname endpoints parse but cannot render before underlying-network resolution",
+        hostWithoutDns != null && runCatching { WireGuardSingBoxConfig.render(hostWithoutDns.config, 1400) }.isFailure)
+    check("WireGuard: IPv6 endpoint syntax is validated",
+        WireGuardConfigParser.parse(wgConf.replace("[2001:db8::1]:443", "[2001:db8::1]443")) is WireGuardParseResult.Error)
+    check("WireGuard: partial AllowedIPs routes are refused rather than silently blackholing other traffic",
+        WireGuardConfigParser.parse(wgConf.replace("0.0.0.0/0, ::/0", "10.0.0.0/8")) is WireGuardParseResult.Error)
+    if (wgParsed is WireGuardParseResult.Ok) {
+        val wgJson = WireGuardSingBoxConfig.render(wgParsed.config, 1400)
+        check("WireGuard: sing-box config uses endpoint route, not a SOCKS outbound",
+            wgJson.contains("\"endpoints\"") && wgJson.contains("\"wireguard-endpoint\"") &&
+                wgJson.contains("\"final\": \"wireguard-endpoint\"") && !wgJson.contains("\"type\": \"socks\""))
+        val golden = java.io.File(System.getenv("MADSHIELD_ROOT") ?: ".", "tests/pure/golden-singtun/wireguard-endpoint.json").readText()
+        check("WireGuard: generated endpoint config matches the sing-box-check golden",
+            MiniJson.parseObject(wgJson) == MiniJson.parseObject(golden))
+        val hostnameConf = wgConf.replace("198.51.100.7:51820", "wg.example.net:51820")
+        val hostnameParsed = WireGuardConfigParser.parse(hostnameConf) as? WireGuardParseResult.Ok
+        val resolvedHostname = hostnameParsed?.config?.copy(
+            peers = hostnameParsed.config.peers.map { if (it.endpointHost == "wg.example.net") it.copy(endpointHost = "198.51.100.8") else it }
+        )
+        check("WireGuard: resolved hostname endpoints render as IPs without recursive DNS",
+            resolvedHostname != null && WireGuardSingBoxConfig.render(resolvedHostname, 1400).contains("\"address\": \"198.51.100.8\"") &&
+                !WireGuardSingBoxConfig.render(resolvedHostname, 1400).contains("domain_resolver"))
+    }
+    val wgAdded = LinkProfiles.add(LinkProfileBook(), wgConf, "Proton Free") as? LinkAdd.Added
+    check("WireGuard: shared profile book stores a typed WireGuard entry",
+        wgAdded != null && wgAdded.profile.kind == LinkProfileKind.WIREGUARD && wgAdded.book.activeId == wgAdded.profile.id)
+    check("WireGuard: profile kind and secret config survive encrypted-book serialization",
+        wgAdded != null && LinkProfiles.decode(LinkProfiles.encode(wgAdded.book)).active?.let {
+            it.kind == LinkProfileKind.WIREGUARD && it.link == wgConf
+        } == true)
+
 }

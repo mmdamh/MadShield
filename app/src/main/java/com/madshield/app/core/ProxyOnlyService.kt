@@ -104,6 +104,10 @@ class ProxyOnlyService : Service() {
         job = scope.launch {
             try {
                 val config = settingsStore.configFlow.first()
+                if (config.effectiveChain == PrivacyChain.SINGBOX &&
+                    settingsStore.loadLinkBook().active?.kind == LinkProfileKind.WIREGUARD) {
+                    throw IllegalStateException(getString(R.string.link_wg_requires_vpn))
+                }
                 // Keystore is read only when a Zero Trust team is set; a Keystore failure means "no secret", not a crash.
                 val secretEnv = settingsStore.secretEnvFor(config)
                 val chainLink = settingsStore.chainLinkFor(config)

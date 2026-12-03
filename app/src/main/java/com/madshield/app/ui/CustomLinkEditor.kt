@@ -1,6 +1,9 @@
 package com.madshield.app.ui
 
 import android.content.Context
+import java.io.InputStreamReader
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +25,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
@@ -58,6 +62,9 @@ import com.madshield.app.core.LinkAdd
 import com.madshield.app.core.LinkError
 import com.madshield.app.core.LinkParse
 import com.madshield.app.core.LinkProfile
+import com.madshield.app.core.LinkProfileKind
+import com.madshield.app.core.WireGuardConfigParser
+import com.madshield.app.core.WireGuardParseResult
 import com.madshield.app.core.LinkProfileBook
 import com.madshield.app.core.LinkProfiles
 import com.madshield.app.core.LinkSwapState
@@ -107,7 +114,6 @@ fun CustomLinkEditor() {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val lock = remember { Mutex() }
-
     var loaded by remember { mutableStateOf(false) }
     var book by remember { mutableStateOf(LinkProfileBook()) }
     var storeFailed by remember { mutableStateOf(false) }
@@ -139,11 +145,19 @@ fun CustomLinkEditor() {
             lock.withLock {
                 val next = transform(book)
                 if (next != book) {
+                    val oldKind = book.active?.kind
                     val ok = withContext(Dispatchers.IO) { store.saveLinkBook(next) }
                     if (ok) {
                         book = next; storeFailed = false
-                        // Saved first, then asked: the running service reads the saved link itself (nothing secret is passed on).
-                        if (switchLive && next.activeId != null) AetherController.requestLinkSwap()
+                        // Proxy-to-proxy switches can be applied live. Switching into or out of a standalone
+                        // WireGuard endpoint requires a fresh TUN/session; never feed a WG .conf to the proxy swapper.
+                        val newKind = next.active?.kind
+                        if (switchLive && connected &&
+                            (oldKind == LinkProfileKind.WIREGUARD || newKind == LinkProfileKind.WIREGUARD)) {
+                            message = ctx.getString(R.string.link_reconnect_profile)
+                        } else if (switchLive && connected && next.activeId != null) {
+                            AetherController.requestLinkSwap()
+                        }
                     } else { storeFailed = true }
                 }
             }
@@ -156,12 +170,43 @@ fun CustomLinkEditor() {
                 when (val r = LinkProfiles.add(book, raw, name)) {
                     is LinkAdd.Added -> {
                         val ok = withContext(Dispatchers.IO) { store.saveLinkBook(r.book) }
-                        if (ok) { book = r.book; storeFailed = false; message = null } else { storeFailed = true }
+                        if (ok) {
+                            book = r.book
+                            storeFailed = false
+                            message = if (connected && r.profile.kind == LinkProfileKind.WIREGUARD && r.book.activeId == r.profile.id)
+                                ctx.getString(R.string.link_reconnect_profile) else null
+                        } else { storeFailed = true }
                     }
                     is LinkAdd.Duplicate -> { message = ctx.getString(R.string.link_dup, r.existing.name) }
                     LinkAdd.Full -> { message = ctx.getString(R.string.link_full, LinkProfiles.MAX_PROFILES) }
                     is LinkAdd.Invalid -> { message = linkErrorText(ctx, r.error) }
+                    is LinkAdd.InvalidWireGuard -> { message = r.reason }
                 }
+            }
+        }
+    }
+
+    val openWireGuardFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val raw = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                        InputStreamReader(stream, Charsets.UTF_8).use { reader ->
+                            val text = StringBuilder()
+                            val buffer = CharArray(4096)
+                            while (text.length <= 128 * 1024) {
+                                val count = reader.read(buffer)
+                                if (count < 0) break
+                                text.append(buffer, 0, count)
+                            }
+                            text.toString()
+                        }
+                    }
+                }.getOrNull()
+            }
+            if (raw.isNullOrBlank()) message = ctx.getString(R.string.link_clipboard_empty) else {
+                adding = false
+                addLink(raw, "")
             }
         }
     }
@@ -240,7 +285,7 @@ fun CustomLinkEditor() {
                             tone = MadTone.Danger
                         )
                     }
-                    LinkSwapState.Idle -> if (connected && book.active != null && !storeFailed && message == null) {
+                    LinkSwapState.Idle -> if (connected && book.active?.kind == LinkProfileKind.PROXY && !storeFailed && message == null) {
                         Spacer(Modifier.height(8.dp))
                         Text(stringResource(R.string.link_live_hint), style = MaterialTheme.typography.bodySmall.followLayout(), color = Mad.colors.inkSub)
                     }
@@ -264,6 +309,7 @@ fun CustomLinkEditor() {
             AddLinkSheet(
                 book = book,
                 onPasteText = { clipboard.getText()?.text?.trim().orEmpty() },
+                onPickFile = { openWireGuardFile.launch(arrayOf("*/*")) },
                 onSave = { link, name -> adding = false; addLink(link, name) }
             )
         }
@@ -302,7 +348,7 @@ fun CustomLinkEditor() {
             message = stringResource(R.string.link_delete_body),
             confirmText = stringResource(R.string.link_remove),
             destructive = true,
-            onConfirm = { commit { LinkProfiles.remove(it, target.id) }; deleting = null },
+            onConfirm = { commit(switchLive = true) { LinkProfiles.remove(it, target.id) }; deleting = null },
             dismissText = stringResource(R.string.action_cancel)
         )
     }
@@ -318,7 +364,7 @@ private fun AllLinksList(book: LinkProfileBook, onUse: (LinkProfile) -> Unit, on
     val shown = remember(book, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) book.profiles else book.profiles.filter { p ->
-            val summary = (ProxyLink.parse(p.link) as? LinkParse.Ok)?.summary.orEmpty()
+            val summary = profileSummary(p)
             p.name.lowercase().contains(q) || summary.lowercase().contains(q)
         }
     }
@@ -344,7 +390,7 @@ private fun AllLinksList(book: LinkProfileBook, onUse: (LinkProfile) -> Unit, on
 @Composable
 private fun LinkRow(profile: LinkProfile, active: Boolean, onUse: () -> Unit, onMore: () -> Unit) {
     val c = Mad.colors
-    val parsed = remember(profile.link) { ProxyLink.parse(profile.link) }
+    val parsed = remember(profile.link, profile.kind) { profileSummary(profile) }
     Row(
         Modifier.fillMaxWidth()
             .then(Modifier.madClick(onUse, role = Role.RadioButton))
@@ -357,12 +403,9 @@ private fun LinkRow(profile: LinkProfile, active: Boolean, onUse: () -> Unit, on
         Column(Modifier.weight(1f)) {
             Text(profile.name, style = MaterialTheme.typography.bodyLarge, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                when (parsed) {
-                    is LinkParse.Ok -> ltr(parsed.summary)
-                    is LinkParse.Err -> stringResource(R.string.link_unusable)
-                },
+                parsed,
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (parsed is LinkParse.Err) c.danger else c.inkSub
+                color = if (parsed == stringResource(R.string.link_unusable)) c.danger else c.inkSub
             )
         }
         if (active) {
@@ -376,16 +419,19 @@ private fun LinkRow(profile: LinkProfile, active: Boolean, onUse: () -> Unit, on
 
 /** The "add a link" sheet: paste (or type), see at once whether the app can use it, give it a name if you like. */
 @Composable
-private fun AddLinkSheet(book: LinkProfileBook, onPasteText: () -> String, onSave: (link: String, name: String) -> Unit) {
+private fun AddLinkSheet(book: LinkProfileBook, onPasteText: () -> String, onPickFile: () -> Unit, onSave: (link: String, name: String) -> Unit) {
     val ctx = LocalContext.current
     var link by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var show by remember { mutableStateOf(false) }
 
-    val parsed = remember(link) { if (link.isBlank()) null else ProxyLink.parse(link) }
+    val isWireGuard = remember(link) { LinkProfiles.isWireGuardConfig(link) }
+    val parsed = remember(link, isWireGuard) {
+        if (link.isBlank()) null else if (isWireGuard) WireGuardConfigParser.parse(link) else ProxyLink.parse(link)
+    }
     val duplicate = remember(link, book) { book.profiles.firstOrNull { it.link == link.trim() } }
     val full = book.profiles.size >= LinkProfiles.MAX_PROFILES
-    val canSave = parsed is LinkParse.Ok && duplicate == null && !full
+    val canSave = (parsed is LinkParse.Ok || parsed is WireGuardParseResult.Ok) && duplicate == null && !full
 
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp).navigationBarsPadding().imePadding(),
@@ -395,7 +441,7 @@ private fun AddLinkSheet(book: LinkProfileBook, onPasteText: () -> String, onSav
             value = link, onChange = { link = it },
             label = stringResource(R.string.link_label), mono = true, ltrText = true,
             visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
-            error = parsed is LinkParse.Err,
+            error = parsed is LinkParse.Err || parsed is WireGuardParseResult.Error,
             trailing = {
                 Text(
                     stringResource(if (show) R.string.link_hide else R.string.link_show),
@@ -409,16 +455,27 @@ private fun AddLinkSheet(book: LinkProfileBook, onPasteText: () -> String, onSav
             onClick = { onPasteText().takeIf { it.isNotEmpty() }?.let { link = it } },
             kind = MadButtonKind.Tinted, icon = Icons.Rounded.ContentPaste, compact = true
         )
+        MadButton(
+            stringResource(R.string.link_import_conf),
+            onClick = onPickFile,
+            kind = MadButtonKind.Tinted, icon = Icons.Rounded.FileOpen, compact = true
+        )
         MadTextField(
             value = name, onChange = { name = it.take(LinkProfiles.MAX_NAME) },
             label = stringResource(R.string.link_name),
-            placeholder = (parsed as? LinkParse.Ok)?.let { LinkProfiles.defaultName(it) }
+            placeholder = when (parsed) {
+                is LinkParse.Ok -> LinkProfiles.defaultName(parsed)
+                is WireGuardParseResult.Ok -> "WireGuard · ${parsed.config.displayEndpoint}"
+                else -> null
+            }
         )
         when {
             parsed is LinkParse.Err -> MadNotice(linkErrorText(ctx, parsed), tone = MadTone.Danger)
+            parsed is WireGuardParseResult.Error -> MadNotice(parsed.reason, tone = MadTone.Danger)
             duplicate != null -> MadNotice(stringResource(R.string.link_dup, duplicate.name), tone = MadTone.Danger)
             full -> MadNotice(stringResource(R.string.link_full, LinkProfiles.MAX_PROFILES), tone = MadTone.Danger)
             parsed is LinkParse.Ok -> MadNotice(ltr(parsed.summary), tone = MadTone.Ok)
+            parsed is WireGuardParseResult.Ok -> MadNotice(ltr(parsed.config.displaySummary), tone = MadTone.Ok)
         }
         // Say it when the link turns certificate checking off (it still works as before).
         if (parsed is LinkParse.Ok && ProxyLink.isInsecure(parsed)) MadNotice(stringResource(R.string.link_insecure), tone = MadTone.Warn)
@@ -443,4 +500,14 @@ private fun linkErrorText(ctx: Context, e: LinkParse.Err): String {
         }
     )
     return if (e.detail.isNotEmpty()) "$base (${e.detail})" else base
+}
+
+
+/** Credential-free summary for the common profile list. */
+private fun profileSummary(profile: LinkProfile): String = when (profile.kind) {
+    LinkProfileKind.PROXY -> (ProxyLink.parse(profile.link) as? LinkParse.Ok)?.summary ?: "Unavailable profile"
+    LinkProfileKind.WIREGUARD -> when (val parsed = WireGuardConfigParser.parse(profile.link)) {
+        is WireGuardParseResult.Ok -> parsed.config.displaySummary
+        is WireGuardParseResult.Error -> "Invalid WireGuard profile"
+    }
 }

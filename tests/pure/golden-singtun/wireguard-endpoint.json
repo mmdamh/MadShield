@@ -1,0 +1,88 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": false
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "10.10.14.1/30",
+        "fc00::10:10:14:1/126"
+      ],
+      "mtu": 1400,
+      "auto_route": false
+    }
+  ],
+  "endpoints": [
+    {
+      "type": "wireguard",
+      "tag": "wireguard-endpoint",
+      "system": false,
+      "mtu": 1400,
+      "address": [
+        "10.2.0.2/32",
+        "fd00::2/128"
+      ],
+      "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "peers": [
+        {
+          "address": "198.51.100.7",
+          "port": 51820,
+          "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "allowed_ips": [
+            "0.0.0.0/0",
+            "::/0"
+          ],
+          "persistent_keepalive_interval": 25,
+          "reserved": [
+            0,
+            0,
+            0
+          ],
+          "pre_shared_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        },
+        {
+          "address": "2001:db8::1",
+          "port": 443,
+          "public_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "allowed_ips": [
+            "192.0.2.0/24"
+          ],
+          "persistent_keepalive_interval": 0,
+          "reserved": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "listen_port": 51820
+    }
+  ],
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "wireguard-dns-0",
+        "server": "10.2.0.1"
+      },
+      {
+        "type": "udp",
+        "tag": "wireguard-dns-1",
+        "server": "1.1.1.1"
+      }
+    ],
+    "final": "wireguard-dns-0",
+    "strategy": "prefer_ipv4"
+  },
+  "route": {
+    "rules": [
+      {
+        "action": "hijack-dns"
+      }
+    ],
+    "final": "wireguard-endpoint"
+  }
+}

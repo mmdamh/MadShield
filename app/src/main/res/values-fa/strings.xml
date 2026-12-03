@@ -828,4 +828,7 @@
     <string name="link_all">همهٔ لینک‌ها</string>
     <string name="link_search">جست‌وجوی لینک</string>
     <string name="link_no_match">لینکی پیدا نشد.</string>
+    <string name="link_import_conf">وارد کردن فایل .conf</string>
+    <string name="link_reconnect_profile">پروفایل ذخیره شد. برای اعمال تونل انتخاب‌شده، قطع و دوباره متصل شوید.</string>
+    <string name="link_wg_requires_vpn">پروفایل‌های WireGuard فقط در حالت VPN قابل استفاده هستند.</string>
 </resources>

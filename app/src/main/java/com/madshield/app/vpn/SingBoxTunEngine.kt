@@ -70,7 +70,22 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
         return countersOrNull(TrafficStats.getTxBytes(name), TrafficStats.getRxBytes(name))
     }
 
-    override suspend fun start(tunFd: ParcelFileDescriptor, config: EngineConfig): StartResult = withContext(Dispatchers.IO) {
+    override suspend fun start(tunFd: ParcelFileDescriptor, config: EngineConfig): StartResult =
+        startWithJson(tunFd, config, SingBoxTunConfig.render(config.effectiveMtu, config.socksPort, config.mappedDnsActive), "proxy")
+
+    /** Starts the same TUN process with a standalone WireGuard endpoint; no local SOCKS/chain is involved. */
+    suspend fun startWireGuard(
+        tunFd: ParcelFileDescriptor,
+        config: EngineConfig,
+        wireGuard: WireGuardProfileConfig
+    ): StartResult = startWithJson(tunFd, config, WireGuardSingBoxConfig.render(wireGuard, config.effectiveMtu), "wireguard")
+
+    private suspend fun startWithJson(
+        tunFd: ParcelFileDescriptor,
+        config: EngineConfig,
+        json: String,
+        mode: String
+    ): StartResult = withContext(Dispatchers.IO) {
         stop() // never two processes
         vpnInterface = null // the TUN interface is new for every connect
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
@@ -92,7 +107,6 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
         } catch (e: IllegalArgumentException) {
             return@withContext StartResult.Failed("sing-box TUN engine: ${e.message}")
         }
-        val json = SingBoxTunConfig.render(config.effectiveMtu, config.socksPort, config.mappedDnsActive)
         val server = TunFdServer(socketPath)
         try {
             server.open()
@@ -107,7 +121,7 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
                 put(TunFdChannel.ENV_VAR, socketPath)
             }
             synchronized(tail) { tail.clear() }
-            RingLogBuffer.append("[singtun] starting (mtu=${config.effectiveMtu}, socks=${config.socksPort}, dns=${if (config.mappedDnsActive) "fakeip" else "plain"})")
+            RingLogBuffer.append("[singtun] starting (mtu=${config.effectiveMtu}, mode=$mode)")
             val p = pb.start()
             process = p
             try {

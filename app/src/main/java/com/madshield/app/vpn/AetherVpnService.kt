@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.File
+import java.net.InetAddress
 
 /**
  * Full-device VPN mode. Data path:
@@ -90,6 +91,9 @@ class AetherVpnService : VpnService() {
     @Volatile private var userRequestedStop = false
     /** update19: this start captured the traffic because the Kill Switch is on; a startup error must not hand it back. */
     @Volatile private var killSwitchHeld = false
+    @Volatile private var standaloneWireGuardActive = false
+    @Volatile private var wireGuardNetworkChanged = false
+    @Volatile private var wireGuardStartedAt = 0L
     private var tunFd: ParcelFileDescriptor? = null
     /** The engine of THIS connection, chosen once in connect() from the settings snapshot (a change applies at the next connect). */
     @Volatile private var tunEngine: TunEngine? = null
@@ -200,6 +204,16 @@ class AetherVpnService : VpnService() {
     private suspend fun connect() {
         val baseConfig = settingsStore.configFlow.first()
 
+        // A WireGuard profile is a standalone sing-box endpoint, not a proxy link behind the WARP SOCKS chain.
+        val selectedProfile = settingsStore.loadLinkBook().active
+        if (baseConfig.effectiveChain == PrivacyChain.SINGBOX && selectedProfile?.kind == LinkProfileKind.WIREGUARD) {
+            val parsed = WireGuardConfigParser.parse(selectedProfile.link)
+            val wg = (parsed as? WireGuardParseResult.Ok)?.config
+                ?: throw IllegalStateException((parsed as? WireGuardParseResult.Error)?.reason ?: "Invalid WireGuard profile.")
+            connectWireGuard(baseConfig, wg)
+            return
+        }
+
         // Which engine reads the TUN. hev (default) needs its JNI bridge; the experimental sing-box TUN engine needs its
         // binary. A missing one is an error with its reason, never a silent switch to the other engine.
         tunEngine = when (val sel = selectTunEngine(baseConfig.tunEngine, SingBoxTunEngine.isInBuild(this))) {
@@ -286,13 +300,155 @@ class AetherVpnService : VpnService() {
         startHealthLoop(active)
     }
 
+    /**
+     * Standalone WireGuard session. The Android VpnService remains the sole owner of the TUN fd;
+     * sing-box handles both the TUN stack and its userspace WireGuard endpoint in one process.
+     */
+    private suspend fun connectWireGuard(base: EngineConfig, wg: WireGuardProfileConfig) {
+        // Resolve peer hostnames on the underlying network BEFORE establishing the VPN TUN. Resolving them
+        // inside the tunnel would recurse through the endpoint that is waiting for its own DNS lookup.
+        if (!SingBoxTunEngine.isInBuild(this)) {
+            throw IllegalStateException("This build does not contain the sing-box TUN engine required by WireGuard.")
+        }
+        if (base.appSelectionMode == AppSelectionMode.INCLUDE_ONLY_SELECTED && base.selectedPackages.isEmpty()) {
+            throw IllegalStateException(getString(R.string.err_include_only_empty))
+        }
+        val resolvedWg = resolveWireGuardEndpoints(wg)
+        standaloneWireGuardActive = false
+        wireGuardNetworkChanged = false
+        val active = base.copy(
+            protocol = Protocol.WIREGUARD,
+            privacyChain = PrivacyChain.NONE,
+            engineKind = EngineKind.WARP,
+            tunEngine = TunEngineId.SINGBOX_TUN,
+            udpEnabled = true,
+            dohOn = false,
+            dohResolvers = emptyList(),
+            mtuAuto = false,
+            mtu = (resolvedWg.mtu ?: base.effectiveMtu).coerceIn(CoreChoices.MIN_MTU, CoreChoices.MAX_MTU),
+            dnsResolvers = resolvedWg.dnsServers
+        )
+        // A reconnect may reuse this service instance. Stop the previous TUN reader/core before replacing it;
+        // keep the Android TUN fd until the new engine is attached so an existing lockdown is never briefly released.
+        stopBridge()
+        runCatching { engine.stop() }
+        tunEngine = SingBoxTunEngine(this)
+        RingLogBuffer.append("[vpn] standalone WireGuard profile selected; sing-box endpoint mode")
+        usage.newConnection()
+        killSwitchHeld = false
+        if (active.killSwitchEnabled) {
+            establishTun(active, resolvedWg.dnsServers)
+            killSwitchHeld = true
+            reportLockdown()
+        }
+        val result = (tunEngine as SingBoxTunEngine).startWireGuard(
+            tunFd ?: establishAndGetTun(active, resolvedWg.dnsServers),
+            active,
+            resolvedWg
+        )
+        if (result is StartResult.Failed) {
+            failStartup(result.reason)
+            return
+        }
+        if (userRequestedStop) return
+        standaloneWireGuardActive = true
+        wireGuardStartedAt = android.os.SystemClock.elapsedRealtime()
+        markConnected(active, "WireGuard")
+        startWireGuardHealthLoop(active, wg)
+    }
+
+    private fun resolveWireGuardEndpoints(config: WireGuardProfileConfig): WireGuardProfileConfig {
+        val ipv4 = Regex("""\d{1,3}(?:\.\d{1,3}){3}""")
+        val peers = config.peers.map { peer ->
+            if (peer.endpointHost.contains(':') || peer.endpointHost.matches(ipv4)) {
+                peer
+            } else {
+                val resolved = runCatching { InetAddress.getAllByName(peer.endpointHost).firstOrNull() }.getOrNull()
+                    ?: throw IllegalStateException("Could not resolve WireGuard peer endpoint ${peer.endpointHost}.")
+                peer.copy(endpointHost = resolved.hostAddress.substringBefore('%'))
+            }
+        }
+        return config.copy(peers = peers)
+    }
+
+    private fun establishAndGetTun(config: EngineConfig, dns: List<String>): ParcelFileDescriptor {
+        establishTun(config, dns)
+        return tunFd ?: throw IllegalStateException("Android did not create the VPN TUN interface.")
+    }
+
+    /** Lightweight process/network supervision; no SOCKS probes or proxy-core restarts in WireGuard mode. */
+    private fun startWireGuardHealthLoop(config: EngineConfig, wg: WireGuardProfileConfig) {
+        healthJob?.cancel()
+        healthJob = scope.launch {
+            var failures = 0
+            val wgEngine = tunEngine as? SingBoxTunEngine ?: return@launch
+            while (isActive && !userRequestedStop) {
+                delay(if (isScreenOn()) HEALTH_CHECK_INTERVAL_MS else 15_000L)
+                if (wireGuardNetworkChanged) {
+                    wireGuardNetworkChanged = false
+                    stopBridge() // recreate the UDP peer socket on the newly active Android network
+                    if (!config.killSwitchEnabled) releaseTun()
+                    AetherController.setState(ConnectionState.Connecting)
+                    updateNotification(getString(R.string.notif_connecting))
+                }
+                if (netWatcher.isOffline()) {
+                    stopBridge()
+                    if (!config.killSwitchEnabled) releaseTun()
+                    AetherController.setState(ConnectionState.Error(getString(R.string.state_no_network)))
+                    updateNotification(getString(R.string.notif_no_network))
+                    netWatcher.awaitNetwork { PowerPolicy.offlinePollMs(isScreenOn()) }
+                    ensureActive()
+                    if (userRequestedStop) break
+                    failures = 0
+                }
+                if (wgEngine.isRunning()) continue
+                if (!config.quickReconnect) {
+                    if (!config.killSwitchEnabled) releaseTun()
+                    AetherController.setState(ConnectionState.Error("WireGuard engine stopped; quick reconnect is disabled."))
+                    updateNotification(getString(R.string.state_error))
+                    break
+                }
+                failures++
+                AetherController.setState(ConnectionState.Connecting)
+                updateNotification(getString(R.string.notif_connecting))
+                delay((5_000L shl (failures - 1).coerceAtMost(4)).coerceAtMost(60_000L))
+                ensureActive()
+                val refreshedWg = try {
+                    resolveWireGuardEndpoints(wg)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    AetherController.setState(ConnectionState.Error(failure.message ?: "Could not resolve WireGuard endpoint."))
+                    updateNotification(getString(R.string.state_error))
+                    if (!config.killSwitchEnabled) releaseTun()
+                    continue
+                }
+                if (tunFd == null) establishTun(config, wg.dnsServers)
+                val currentTun = tunFd ?: break
+                when (val restarted = wgEngine.startWireGuard(currentTun, config, refreshedWg)) {
+                    StartResult.Ok -> {
+                        failures = 0
+                        markConnected(config, "WireGuard")
+                        RingLogBuffer.append("[vpn] WireGuard endpoint recovered")
+                    }
+                    is StartResult.Failed -> {
+                        RingLogBuffer.append("[vpn] WireGuard recovery failed: ${restarted.reason}")
+                        AetherController.setState(ConnectionState.Error(restarted.reason))
+                        updateNotification(getString(R.string.state_error))
+                        if (!config.killSwitchEnabled) releaseTun()
+                    }
+                }
+            }
+        }
+    }
+
     private fun isScreenOn(): Boolean =
         runCatching { (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive }.getOrDefault(true)
 
-    private fun markConnected(config: EngineConfig) {
+    private fun markConnected(config: EngineConfig, endpoint: String = "${TunnelConfig.SOCKS_HOST}:${config.socksPort}") {
         if (userRequestedStop) return
         AetherController.setActive(config)
-        AetherController.setState(ConnectionState.Connected("${TunnelConfig.SOCKS_HOST}:${config.socksPort}"))
+        AetherController.setState(ConnectionState.Connected(endpoint))
         updateNotification(getString(R.string.state_connected))
         sampleUsage(false) // sets the baseline of this connection's counters
     }
@@ -367,7 +523,7 @@ class AetherVpnService : VpnService() {
 
     // -------------------------------------------------------------------- TUN
 
-    private fun establishTun(config: EngineConfig) {
+    private fun establishTun(config: EngineConfig, dnsOverride: List<String>? = null) {
         if (tunFd != null) return
         val builder = Builder()
             .setSession("MadShield")
@@ -385,7 +541,9 @@ class AetherVpnService : VpnService() {
         // receives the NAME and resolves it through DoH. With DoH off, behaviour is exactly update10.
         // update20: with UDP Support OFF hev's mapped DNS is used too: plain DNS is UDP and no UDP may leave, so hev
         // answers it locally (names are IPv4-only then) and the name travels over TCP.
-        val dnsToUse = if (config.mappedDnsActive) {
+        val dnsToUse = if (dnsOverride != null) {
+            dnsOverride.mapNotNull { DnsConfig.vpnAddress(it) }.distinct().ifEmpty { TunnelConfig.DNS_SERVERS }
+        } else if (config.mappedDnsActive) {
             listOf(Chain.MAPDNS_ADDRESS)
         } else {
             config.dnsResolvers.mapNotNull { DnsConfig.vpnAddress(it) }.distinct()
@@ -760,6 +918,11 @@ class AetherVpnService : VpnService() {
 
     /** The phone's network changed: forget what was learned about the old one, and tell the core so it does not learn it from a timeout. */
     private fun onNetworkEvent() {
+        if (standaloneWireGuardActive) {
+            if (android.os.SystemClock.elapsedRealtime() - wireGuardStartedAt < NETWORK_EVENT_SETTLE_MS) return
+            wireGuardNetworkChanged = true
+            return
+        }
         val sup = stability ?: return
         if (android.os.SystemClock.elapsedRealtime() - stabilityStartedAt < NETWORK_EVENT_SETTLE_MS) return // the callback's first report on registering
         if (!engine.isRunning) return
@@ -772,6 +935,9 @@ class AetherVpnService : VpnService() {
 
     override fun onDestroy() {
         // Cancel first so an in-flight connect() cannot start an engine after we stop it.
+        standaloneWireGuardActive = false
+        wireGuardNetworkChanged = false
+        wireGuardStartedAt = 0L
         healthJob?.cancel()
         connectJob?.cancel()
         speedJob?.cancel()
@@ -820,6 +986,9 @@ class AetherVpnService : VpnService() {
      * be left on "Disconnecting". Runs off the main thread so a slow step cannot freeze the app.
      */
     private fun teardownAndStop() {
+        standaloneWireGuardActive = false
+        wireGuardNetworkChanged = false
+        wireGuardStartedAt = 0L
         speedJob?.cancel()
         healthJob?.cancel()
         connectJob?.cancel()

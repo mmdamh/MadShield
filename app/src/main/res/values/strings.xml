@@ -830,4 +830,7 @@
     <string name="link_all">All links</string>
     <string name="link_search">Search links</string>
     <string name="link_no_match">No link matches.</string>
+    <string name="link_import_conf">Import .conf</string>
+    <string name="link_reconnect_profile">Profile saved. Disconnect and reconnect to apply the selected tunnel.</string>
+    <string name="link_wg_requires_vpn">WireGuard profiles require VPN mode.</string>
 </resources>
