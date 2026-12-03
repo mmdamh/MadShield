@@ -7,7 +7,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -27,8 +30,8 @@ import java.util.concurrent.TimeUnit
  * a loopback-only UDP IPC bridge. The resulting SOCKS5 endpoint is suitable
  * only for engines which explicitly support an upstream SOCKS dialer.
  *
- * This class is not called by the normal VPN connection path yet. Do not mark
- * the feature enabled until the device-level university Wi-Fi test passes.
+ * AetherVpnService owns this process when openVpnUpstreamEnabled is set.
+ * It remains experimental until the device-level university Wi-Fi test passes.
  */
 class OpenVpnUpstreamProcess(
     private val context: Context,
@@ -58,6 +61,7 @@ class OpenVpnUpstreamProcess(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val nativeLock = Any()
     @Volatile private var nativeHandle = 0L
     @Volatile private var stackProcess: Process? = null
     @Volatile private var outputJob: Job? = null
@@ -74,6 +78,7 @@ class OpenVpnUpstreamProcess(
     suspend fun start(profile: String, username: String = "", password: String = ""): String =
         withContext(Dispatchers.IO) {
             stopInternal()
+            currentCoroutineContext().ensureActive()
 
             val parsed = OpenVpnProfileParser.parse(profile)
             if (parsed !is OpenVpnProfileResult.Valid) {
@@ -89,18 +94,26 @@ class OpenVpnUpstreamProcess(
                 throw EnginePreflightException("The Aether core is missing; the OpenVPN userspace stack cannot start.")
             }
 
-            val handle = OpenVpn3Native.nativeCreate(vpnService)
+            val handle = synchronized(nativeLock) {
+                val created = OpenVpn3Native.nativeCreate(vpnService)
+                nativeHandle = created
+                created
+            }
             if (handle == 0L) throw IllegalStateException("OpenVPN 3 native session could not be created.")
-            nativeHandle = handle
 
             try {
-                if (!OpenVpn3Native.nativeStart(handle, profile, username, password)) {
+                currentCoroutineContext().ensureActive()
+                val started = synchronized(nativeLock) {
+                    nativeHandle == handle && OpenVpn3Native.nativeStart(handle, profile, username, password)
+                }
+                if (!started) {
                     throw IllegalArgumentException("OpenVPN 3 rejected the profile or credentials before connecting.")
                 }
 
                 awaitOpenVpnConnected(handle)
+                currentCoroutineContext().ensureActive()
                 openVpnConnected = true
-                val rawConfig = OpenVpn3Native.nativeGetTunnelConfig(handle)
+                val rawConfig = pollNativeTunnelConfig(handle)
                     ?: throw IllegalStateException("OpenVPN 3 did not return tunnel configuration.")
                 val tunnel = parseTunnelConfig(rawConfig)
                 validateTunnel(tunnel)
@@ -132,6 +145,7 @@ class OpenVpnUpstreamProcess(
                     if (tunnel.dns.isNotBlank()) put("AETHER_DNS", tunnel.dns)
                 }
 
+                currentCoroutineContext().ensureActive()
                 val process = builder.start()
                 stackProcess = process
                 runCatching { process.outputStream.close() }
@@ -154,10 +168,12 @@ class OpenVpnUpstreamProcess(
                 }
 
                 awaitSocksReady(socksUsername, socksPassword)
-                if (!OpenVpn3Native.nativeAttachPacketRelay(handle, PACKET_PORT, packetToken)) {
+                currentCoroutineContext().ensureActive()
+                if (!attachNativePacketRelay(handle, PACKET_PORT, packetToken)) {
                     throw IllegalStateException("OpenVPN packet relay could not attach to the smoltcp stack.")
                 }
 
+                currentCoroutineContext().ensureActive()
                 activeAddress = "127.0.0.1:" + SOCKS_PORT
                 activeUsername = socksUsername
                 activePassword = socksPassword
@@ -183,7 +199,8 @@ class OpenVpnUpstreamProcess(
     private suspend fun awaitOpenVpnConnected(handle: Long) {
         withTimeout(CONNECT_TIMEOUT_MS) {
             while (true) {
-                val event = OpenVpn3Native.nativePollEvent(handle)
+                if (nativeHandle != handle) throw CancellationException("OpenVPN session stopped")
+                val event = pollNativeEvent(handle)
                 if (event != null) {
                     RingLogBuffer.append("[openvpn] " + event.take(240))
                     if (event.startsWith("EVENT\tCONNECTED")) return@withTimeout
@@ -212,7 +229,7 @@ class OpenVpnUpstreamProcess(
         eventJob?.cancel()
         eventJob = scope.launch {
             while (nativeHandle == handle) {
-                val event = OpenVpn3Native.nativePollEvent(handle)
+                val event = pollNativeEvent(handle)
                 if (event != null) {
                     RingLogBuffer.append("[openvpn] " + event.take(200))
                     val failed = event.startsWith("ERROR\t") ||
@@ -276,11 +293,13 @@ class OpenVpnUpstreamProcess(
         outputJob?.cancel()
         outputJob = null
 
-        val handle = nativeHandle
-        nativeHandle = 0L
-        if (handle != 0L) {
-            runCatching { OpenVpn3Native.nativeStop(handle) }
-            runCatching { OpenVpn3Native.nativeDestroy(handle) }
+        synchronized(nativeLock) {
+            val handle = nativeHandle
+            nativeHandle = 0L
+            if (handle != 0L) {
+                runCatching { OpenVpn3Native.nativeStop(handle) }
+                runCatching { OpenVpn3Native.nativeDestroy(handle) }
+            }
         }
 
         val process = stackProcess
@@ -292,6 +311,19 @@ class OpenVpnUpstreamProcess(
             }
         }
     }
+
+    private fun pollNativeEvent(handle: Long): String? = synchronized(nativeLock) {
+        if (nativeHandle != handle) null else OpenVpn3Native.nativePollEvent(handle)
+    }
+
+    private fun pollNativeTunnelConfig(handle: Long): String? = synchronized(nativeLock) {
+        if (nativeHandle != handle) null else OpenVpn3Native.nativeGetTunnelConfig(handle)
+    }
+
+    private fun attachNativePacketRelay(handle: Long, port: Int, token: String): Boolean =
+        synchronized(nativeLock) {
+            nativeHandle == handle && OpenVpn3Native.nativeAttachPacketRelay(handle, port, token)
+        }
 
     private data class TunnelConfig(
         val ipv4: String,

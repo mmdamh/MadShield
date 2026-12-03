@@ -5,9 +5,9 @@ import android.net.VpnService
 /**
  * Low-level OpenVPN 3 Core binding.
  *
- * This API is intentionally not wired into AetherVpnService yet. The native
- * core owns a private packet socketpair; it must only be enabled after the
- * userspace IP stack and engine dialer are connected to the packet endpoint.
+ * AetherVpnService owns the session when OpenVPN upstream is enabled. The
+ * native core owns a private packet socketpair; JNI only attaches it to the
+ * authenticated Aether smoltcp packet bridge, never to Android's TUN FD.
  */
 object OpenVpn3Native {
     init {

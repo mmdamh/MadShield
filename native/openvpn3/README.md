@@ -24,7 +24,9 @@ Android apps
 
 The Android service remains the only Android VPN owner. OpenVPN 3 owns one end
 of a private packet socketpair; it never receives the Android TUN descriptor.
-The JNI relay requires a successful token-authenticated loopback hello/ack before it reports ready. The local SOCKS5 listener also requires random per-session RFC 1929 credentials; neither credential is logged or persisted.
+The JNI relay requires a successful token-authenticated loopback hello/ack before it reports ready. The local SOCKS5 listener also requires random per-session RFC 1929 credentials; neither credential is logged or persisted. The Foxy core receives these
+credentials through its process environment and keeps them in memory only;
+its config persistence path strips the ephemeral proxy fields.
 Aether's existing smoltcp stack consumes and produces complete IPv4/IPv6
 packets. Its default routes follow the families negotiated by OpenVPN; the
 existing WARP route heuristic is retained only for normal Aether mode.
@@ -43,9 +45,10 @@ OpenVPN underlay and must never silently fall back to the physical network.
 
 ## Remaining acceptance work
 
-The profile import/selection UI and service lifecycle hookup are not enabled
-yet. The parser is only a conservative preflight; OpenVPN 3's native profile
-parser remains authoritative. Before exposing this feature, test a real
+The AetherVpnService lifecycle is wired behind the encrypted
+`openVpnUpstreamEnabled` setting and an encrypted saved profile. The profile
+import/selection UI is not exposed yet. The parser is only a conservative
+preflight; OpenVPN 3's native profile parser remains authoritative. Before exposing this feature, test a real
 university `.ovpn` profile on Android ARM64, verify TCP and DNS through the
 OpenVPN tunnel, verify fail-closed behavior on disconnect, and capture packets
 to prove no engine-side direct egress occurs.

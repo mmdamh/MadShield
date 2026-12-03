@@ -180,7 +180,7 @@ public:
         handshake.fd = udpFd;
         handshake.events = POLLIN;
         const int handshakeReady = poll(&handshake, 1, 2000);
-        uint8_t ack[16]{};
+        uint8_t ack[64]{};
         const ssize_t ackLength = handshakeReady > 0 ? recv(udpFd, ack, sizeof(ack), 0) : -1;
         if (ackLength != static_cast<ssize_t>(expectedAck.size()) ||
             std::memcmp(ack, expectedAck.data(), expectedAck.size()) != 0) {
@@ -203,7 +203,7 @@ public:
 
         relayRunning_.store(true);
         relayWorker_ = std::thread([this, packetFd, udpFd, token]() {
-            constexpr size_t MAX_QUEUED_PACKETS = 512;
+            constexpr size_t MAX_QUEUED_PACKETS = 128;
             std::deque<std::vector<uint8_t>> toStack;
             std::deque<std::vector<uint8_t>> toOpenVpn;
             uint8_t buffer[65535];
@@ -266,7 +266,7 @@ public:
 
                 if ((fds[0].revents & POLLOUT) && !toOpenVpn.empty()) {
                     const auto &packet = toOpenVpn.front();
-                    const ssize_t sent = send(packetFd, packet.data(), packet.size(), 0);
+                    const ssize_t sent = send(packetFd, packet.data(), packet.size(), MSG_NOSIGNAL);
                     if (sent == static_cast<ssize_t>(packet.size())) toOpenVpn.pop_front();
                     else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) break;
                 }
