@@ -1,0 +1,110 @@
+name: Cleanup commit-range workflow runs and optional branch history
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_cleanup:
+        description: "Confirm deletion of Actions runs for commits after 63af12f through e14af1f"
+        required: true
+        type: boolean
+        default: false
+      target_branch:
+        description: "Optional branch to reset to 63af12f. Leave blank if no branch should be rewritten."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: cleanup-commit-range
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: inputs.confirm_cleanup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Preflight, delete matching workflow runs, and optionally reset branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: 63af12f75f6a98e02dd1817fbbd203964d46d22f
+          END: e14af1f37659825d63890700dccbc37bf67cb1d8
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "::group::Preflight"
+          gh api "repos/$REPO/commits/$BASE" --jq '.sha'
+          gh api "repos/$REPO/commits/$END" --jq '.sha'
+
+          if [[ -n "$TARGET_BRANCH" ]]; then
+            echo "Checking requested branch: $TARGET_BRANCH"
+            git fetch --no-tags origin "refs/heads/$TARGET_BRANCH:refs/remotes/origin/cleanup-target"
+            CURRENT_HEAD="$(git rev-parse refs/remotes/origin/cleanup-target)"
+            if [[ "$CURRENT_HEAD" != "$END" ]]; then
+              echo "::error::Branch head is $CURRENT_HEAD, not the expected $END. Nothing was deleted or rewritten."
+              exit 1
+            fi
+            echo "Branch preflight passed; it will be reset to $BASE after run cleanup."
+          else
+            echo "No target branch supplied; no Git ref will be rewritten."
+          fi
+          echo "::endgroup::"
+
+          echo "::group::Collect commits in range"
+          mapfile -t COMMITS < <(gh api --paginate "repos/$REPO/compare/$BASE...$END?per_page=100" --jq '.commits[].sha' | sort -u)
+          if [[ "${#COMMITS[@]}" -eq 0 ]]; then
+            echo "::error::No commits were returned for the requested range."
+            exit 1
+          fi
+          printf 'Found %s commits after BASE through END.\n' "${#COMMITS[@]}"
+          echo "::endgroup::"
+
+          echo "::group::Collect workflow run IDs"
+          RUN_FILE="$(mktemp)"
+          for SHA in "${COMMITS[@]}"; do
+            gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" --jq '.workflow_runs[].id' >> "$RUN_FILE"
+          done
+          sort -nu "$RUN_FILE" -o "$RUN_FILE"
+          mapfile -t RUN_IDS < "$RUN_FILE"
+          rm -f "$RUN_FILE"
+          printf 'Found %s unique workflow runs.\n' "${#RUN_IDS[@]}"
+          echo "::endgroup::"
+
+          echo "::group::Delete workflow runs"
+          DELETED=0
+          FAILED=0
+          for ID in "${RUN_IDS[@]}"; do
+            if gh api -X DELETE "repos/$REPO/actions/runs/$ID" >/dev/null; then
+              echo "DELETED $ID"
+              DELETED=$((DELETED + 1))
+            else
+              echo "FAILED $ID"
+              FAILED=$((FAILED + 1))
+            fi
+          done
+          echo "Deleted: $DELETED; failed: $FAILED"
+          if [[ "$FAILED" -ne 0 ]]; then
+            echo "::error::Some workflow runs could not be deleted. See the log."
+            exit 1
+          fi
+          echo "::endgroup::"
+
+          if [[ -n "$TARGET_BRANCH" ]]; then
+            echo "::group::Reset branch history"
+            git push --force-with-lease="refs/heads/$TARGET_BRANCH:$END" origin "$BASE:refs/heads/$TARGET_BRANCH"
+            echo "RESET $TARGET_BRANCH to $BASE"
+            echo "::endgroup::"
+          else
+            echo "History rewrite skipped: no existing target branch was specified."
+          fi
