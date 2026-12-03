@@ -4,6 +4,9 @@ var fails = 0
 fun check(name: String, ok: Boolean) { if (!ok) { fails++; println("FAIL: $name") } else println("ok:   $name") }
 
 fun main() {
+    check("rule download: active tunnel has no direct fallback", RuleDownloadRoutes.ports(10808) == listOf(10808))
+    check("rule download: no tunnel uses direct network", RuleDownloadRoutes.ports(null) == listOf(null))
+
     // ---- Diagnostics bug 1: broken pipe is not a TCP failure
     val pipe = LogSignals.scan(List(5) { "write: broken pipe" })
     check("broken pipe not counted as tcp", pipe.tcp == 0)
