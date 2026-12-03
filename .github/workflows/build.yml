@@ -377,7 +377,7 @@ jobs:
         run: |
           set -e
           go build -v -trimpath -o "$GITHUB_WORKSPACE/singtun-out" \
-            -tags "badlinkname,tfogo_checklinkname0" \
+            -tags "with_wireguard,badlinkname,tfogo_checklinkname0" \
             -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION}' $(cat release/LDFLAGS) -s -w -buildid=" \
             ./cmd/sing-box
           ls -l "$GITHUB_WORKSPACE/singtun-out"
@@ -587,7 +587,7 @@ jobs:
         run: |
           set -e
           go build -trimpath -o "$GITHUB_WORKSPACE/sb" \
-            -tags "badlinkname,tfogo_checklinkname0" \
+            -tags "with_wireguard,badlinkname,tfogo_checklinkname0" \
             -ldflags "$(cat release/LDFLAGS) -s -w -buildid=" ./cmd/sing-box
           "$GITHUB_WORKSPACE/sb" version | head -3
 

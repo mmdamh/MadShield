@@ -42,6 +42,7 @@ sealed interface WireGuardParseResult {
 object WireGuardConfigParser {
     private const val MAX_CONFIG_CHARS = 128 * 1024
     private const val MAX_PEERS = 16
+    // RFC 4648 base64 for 32 bytes: 43 data characters and one trailing '='.
     private val keyRegex = Regex("^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
 
     fun parse(raw: String): WireGuardParseResult {

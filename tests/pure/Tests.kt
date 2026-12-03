@@ -2687,6 +2687,7 @@ private fun backupTests() {
         Endpoint = [2001:db8::1]:443
     """.trimIndent()
     val wgParsed = WireGuardConfigParser.parse(wgConf)
+    if (wgParsed is WireGuardParseResult.Error) println("WireGuard parser diagnostic: ${wgParsed.reason}")
     check("WireGuard: valid Proton-style config parses with multi-peer, DNS, MTU and IPv6", wgParsed is WireGuardParseResult.Ok &&
         wgParsed.config.peers.size == 2 && wgParsed.config.dnsServers == listOf("10.2.0.1", "1.1.1.1") &&
         wgParsed.config.peers[1].endpointHost == "2001:db8::1")
@@ -2720,7 +2721,9 @@ private fun backupTests() {
             resolvedHostname != null && WireGuardSingBoxConfig.render(resolvedHostname, 1400).contains("\"address\": \"198.51.100.8\"") &&
                 !WireGuardSingBoxConfig.render(resolvedHostname, 1400).contains("domain_resolver"))
     }
-    val wgAdded = LinkProfiles.add(LinkProfileBook(), wgConf, "Proton Free") as? LinkAdd.Added
+    val wgAddResult = LinkProfiles.add(LinkProfileBook(), wgConf, "Proton Free")
+    if (wgAddResult is LinkAdd.InvalidWireGuard) println("WireGuard profile diagnostic: ${wgAddResult.reason}")
+    val wgAdded = wgAddResult as? LinkAdd.Added
     check("WireGuard: shared profile book stores a typed WireGuard entry",
         wgAdded != null && wgAdded.profile.kind == LinkProfileKind.WIREGUARD && wgAdded.book.activeId == wgAdded.profile.id)
     check("WireGuard: profile kind and secret config survive encrypted-book serialization",
