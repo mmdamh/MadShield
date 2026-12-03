@@ -114,7 +114,7 @@ class RuleLists private constructor(private val context: Context) {
     /**
      * Adds a list from a link. [viaSocksPort] is the engine's SOCKS port when the tunnel is up: the app itself
      * is kept out of the VPN, and many list hosts are unreachable from a filtered network, so the download
-     * goes through the tunnel first and falls back to the plain connection.
+     * goes through the tunnel. It never falls back to a plain connection while the tunnel is up (that would leak the real address).
      */
     fun addUrl(url: String, target: RuleTarget, viaSocksPort: Int?, displayName: String? = null) {
         val clean = normalizeUrl(url)
@@ -262,7 +262,9 @@ class RuleLists private constructor(private val context: Context) {
     /** Opens [url] (through the tunnel's SOCKS port first when given) and hands the stream to [use]. */
     private fun <T> fetch(url: String, viaSocksPort: Int?, consume: (InputStream) -> T): T {
         var last: Throwable? = null
-        val routes: List<Int?> = if (viaSocksPort != null) listOf(viaSocksPort, null) else listOf(null)
+        // With the tunnel up the app is kept out of the VPN, so a plain retry would leave the phone's real address (and past a Kill
+        // Switch). Through the tunnel or not at all: when it fails, the person sees the error and can retry (or retry while disconnected).
+        val routes: List<Int?> = listOf(viaSocksPort)
         for (port in routes) {
             try {
                 return openUrl(url, port).let { conn ->

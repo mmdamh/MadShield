@@ -83,9 +83,16 @@ private fun js(s: String): String = MiniJson.write(s, 0) // a JSON string is a J
 internal class BridgeEvents(val onLogin: (FxWebChannel.Login) -> Unit)
 
 internal class FxBridge(private val view: WebView, private val events: BridgeEvents) {
+    /**
+     * The host of the page the WebView itself is showing, set by the app from the WebView's own callbacks. The address that
+     * the page's script sends along is NOT trusted: any script (also one in a frame of another site) can write whatever it likes there.
+     */
+    @Volatile var topHost: String? = null
+
     @JavascriptInterface
-    fun onMessage(payload: String, url: String) {
-        if (!FxWebChannel.hostAllowed(runCatching { Uri.parse(url).host }.getOrNull())) return
+    @Suppress("UNUSED_PARAMETER")
+    fun onMessage(payload: String, pageClaimedUrl: String) {
+        if (!FxWebChannel.hostAllowed(topHost)) return
         val m = FxWebChannel.parse(payload) ?: return
         FxWebChannel.reply(m)?.let { (command, data) ->
             view.post {
@@ -221,16 +228,19 @@ fun FxWebSignInDialog(client: () -> FxClient, onDone: () -> Unit, onClose: () ->
                             settings.setSupportMultipleWindows(false)
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true) // the page's own bot-check frames
-                            addJavascriptInterface(FxBridge(this, events), "ms")
+                            val bridge = FxBridge(this, events)
+                            addJavascriptInterface(bridge, "ms")
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                                     !FxWebChannel.navigationAllowed(request.url.scheme, request.url.host) // never leaves Mozilla's pages
                                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
+                                    bridge.topHost = runCatching { Uri.parse(url).host }.getOrNull()
                                     runCatching { view.evaluateJavascript(HOOK_JS, null) }
                                 }
                                 override fun onPageFinished(view: WebView, url: String?) {
                                     super.onPageFinished(view, url)
+                                    bridge.topHost = runCatching { Uri.parse(url).host }.getOrNull()
                                     runCatching { view.evaluateJavascript(HOOK_JS, null) }
                                 }
                             }

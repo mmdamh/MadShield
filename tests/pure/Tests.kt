@@ -180,6 +180,16 @@ fun main() {
         GeoDat.extract(geosite, GeoDat.IRAN_CODES) == listOf("example.ir", "full:pay.example.ir", "keyword:shop", "regexp:^a.*\\.ir\$", "ir"))
     check("geo: other code finds nothing", GeoDat.extract(geosite, setOf("CN")).isEmpty())
     check("geo: lowercase code matches", GeoDat.extract(geoip, setOf("ir")).size == 2)
+    // A damaged file whose item length points backwards used to loop for ever; it must now be refused.
+    val loopItem = bytesOf(0x0A, 0xFA, 0xFF, 0xFF, 0xFF, 0x0F) // field 1, length 4294967290 (= -6 as an Int): back to its own tag
+    val loopEntry = bytesOf(0x0A, 2, 'I'.code, 'R'.code, 0x12, loopItem.size) + loopItem
+    val loopFile = bytesOf(0x0A, loopEntry.size) + loopEntry
+    check("geo: a length that points backwards is a damaged file, not a loop",
+        runCatching { GeoDat.extract(loopFile, GeoDat.IRAN_CODES) }.exceptionOrNull() is java.io.IOException)
+    val longItem = bytesOf(0x0A, 100, 1, 2, 3) // claims 100 bytes, has 3
+    val longEntry = bytesOf(0x0A, 2, 'I'.code, 'R'.code, 0x12, longItem.size) + longItem
+    check("geo: a length past the end of the data is a damaged file",
+        runCatching { GeoDat.extract(bytesOf(0x0A, longEntry.size) + longEntry, GeoDat.IRAN_CODES) }.exceptionOrNull() is java.io.IOException)
     check("geo: truncated file throws", try { GeoDat.extract(geoip.copyOf(geoip.size - 3), GeoDat.IRAN_CODES); false } catch (e: java.io.IOException) { true })
     check("geo file detection", GeoDat.isGeoFile("https://x.org/release/geoip.dat?raw=1") && !GeoDat.isGeoFile("https://x.org/hosts"))
 

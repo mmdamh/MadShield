@@ -13,6 +13,7 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -80,6 +81,8 @@ class RouteFront(
         const val MULTI_TRY_CONNECT_MS = 8_000
         const val MAX_ADDRESSES_TRIED = 3
         const val LINGER_AFTER_HALF_CLOSE_MS = 30_000L
+        /** Connections served at once (each needs two threads). More are closed at once instead of growing the thread count without limit. */
+        const val MAX_CLIENTS = 512
         const val CMD_CONNECT = 1
         const val CMD_UDP_ASSOCIATE = 3
     }
@@ -109,6 +112,8 @@ class RouteFront(
     private val nRefusedOther = AtomicLong()
     private val nResolveFailed = AtomicLong()
     private val nHeld = AtomicLong()
+    private val slots = Semaphore(MAX_CLIENTS)
+    private val nOverLimit = AtomicLong()
 
     /**
      * Open connections, newest first (TCP and UDP flows together), plus the last refused requests. Cheap, but only
@@ -148,7 +153,12 @@ class RouteFront(
         pool.execute {
             while (!s.isClosed) {
                 val c = try { s.accept() } catch (_: IOException) { break }
-                try { pool.execute { handle(c) } } catch (_: Exception) { closeQuietly(c) }
+                if (!slots.tryAcquire()) {
+                    closeQuietly(c)
+                    if (nOverLimit.incrementAndGet() == 1L) log("[route] more than $MAX_CLIENTS connections at once: the extra ones are closed")
+                    continue
+                }
+                try { pool.execute { try { handle(c) } finally { slots.release() } } } catch (_: Exception) { slots.release(); closeQuietly(c) }
             }
         }
         log(

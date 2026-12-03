@@ -58,7 +58,7 @@ object GeoDat {
         while (c.pos < to) {
             val tag = c.varint().toInt()
             if ((tag ushr 3) == 1 && (tag and 7) == 2) {
-                val len = c.varint().toInt()
+                val len = c.len()
                 code = String(d, c.pos, len, Charsets.UTF_8).uppercase(Locale.ROOT)
                 c.pos += len
             } else c.skip(tag and 7)
@@ -70,7 +70,7 @@ object GeoDat {
         while (c.pos < to) {
             val tag = c.varint().toInt()
             if ((tag ushr 3) == 2 && (tag and 7) == 2) {
-                val len = c.varint().toInt()
+                val len = c.len()
                 readItem(d, c.pos, c.pos + len, out)
                 c.pos += len
             } else c.skip(tag and 7)
@@ -89,9 +89,9 @@ object GeoDat {
             val wire = tag and 7
             when {
                 field == 1 && wire == 0 -> f1Varint = c.varint()
-                field == 1 && wire == 2 -> { val l = c.varint().toInt(); f1Bytes = intArrayOf(c.pos, l); c.pos += l }
+                field == 1 && wire == 2 -> { val l = c.len(); f1Bytes = intArrayOf(c.pos, l); c.pos += l }
                 field == 2 && wire == 0 -> f2Varint = c.varint()
-                field == 2 && wire == 2 -> { val l = c.varint().toInt(); f2Bytes = intArrayOf(c.pos, l); c.pos += l }
+                field == 2 && wire == 2 -> { val l = c.len(); f2Bytes = intArrayOf(c.pos, l); c.pos += l }
                 else -> c.skip(wire)
             }
         }
@@ -158,6 +158,16 @@ object GeoDat {
                 shift += 7
                 if (shift > 63) throw IOException("damaged file")
             }
+        }
+
+        /**
+         * A length-prefixed field's length. It must fit in what is left of the data: a negative or oversized length from a
+         * damaged (or hand-made) file used to move the cursor backwards, so a loop over the fields never ended.
+         */
+        fun len(): Int {
+            val l = varint()
+            if (l < 0 || l > end - pos) throw IOException("damaged file")
+            return l.toInt()
         }
 
         fun skip(wire: Int) {
