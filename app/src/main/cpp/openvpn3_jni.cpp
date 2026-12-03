@@ -76,6 +76,10 @@ public:
     }
 
     bool start(const std::string &profile, const std::string &username, const std::string &password) {
+        {
+            std::lock_guard<std::mutex> guard(stateMutex_);
+            if (started_) return false;
+        }
         if (worker_.joinable()) worker_.join();
         std::lock_guard<std::mutex> guard(stateMutex_);
         if (started_) return false;
