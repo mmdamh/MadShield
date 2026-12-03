@@ -25,7 +25,13 @@ object OpenVpn3Native {
         password: String
     ): Boolean
 
-    /** Returns a duplicated packet endpoint FD, or -1 before TUN establishment. */
+    /** Returns the negotiated tunnel addresses, gateways, DNS servers, MTU and default-route flags. */
+    @JvmStatic external fun nativeGetTunnelConfig(handle: Long): String?
+
+    /** Starts the local UDP packet bridge to the Aether smoltcp process. */
+    @JvmStatic external fun nativeAttachPacketRelay(handle: Long, port: Int): Boolean
+
+    /** Returns a duplicated packet endpoint FD for diagnostics only. */
     @JvmStatic external fun nativeGetPacketFd(handle: Long): Int
 
     /** Returns one queued event/log record, or null when the queue is empty. */
