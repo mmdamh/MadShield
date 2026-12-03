@@ -28,7 +28,7 @@ object OpenVpnProfileParser {
     private val forbiddenDirectives = setOf(
         "plugin", "management", "up", "down", "route-up", "route-pre-down",
         "ipchange", "client-connect", "client-disconnect", "learn-address",
-        "tls-verify", "auth-user-pass-verify", "script-security"
+        "tls-verify", "auth-user-pass-verify", "script-security", "config", "include", "askpass", "pkcs12", "dh", "secret"
     )
     private val inlineBlocks = setOf("ca", "cert", "key", "tls-auth", "tls-crypt", "extra-certs")
     private val supportedProtocols = setOf("udp", "udp4", "udp6", "tcp-client", "tcp4-client", "tcp6-client")
@@ -73,7 +73,7 @@ object OpenVpnProfileParser {
 
             when (key) {
                 "remote" -> {
-                    if (args.isEmpty()) return invalid("A remote directive has no host.")
+                    if (args.isEmpty() || args[0].isBlank() || args[0].any { it.isWhitespace() }) return invalid("A remote directive has no valid host.")
                     val port = args.getOrNull(1)?.toIntOrNull() ?: DEFAULT_PORT
                     if (port !in 1..65535) return invalid("A remote directive has an invalid port.")
                     remotes += OpenVpnRemote(args[0], port, args.getOrNull(2)?.lowercase())
@@ -83,6 +83,7 @@ object OpenVpnProfileParser {
                 "dev" -> if (args.firstOrNull()?.lowercase() != "tun") {
                     return invalid("Only 'dev tun' profiles are supported.")
                 }
+                "auth-user-pass" -> if (args.isNotEmpty()) return invalid("External auth-user-pass files are not accepted; credentials must be entered separately.")
                 "proto" -> if (args.firstOrNull()?.lowercase() !in supportedProtocols) {
                     return invalid("Unsupported OpenVPN transport protocol.")
                 }
