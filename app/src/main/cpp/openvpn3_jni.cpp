@@ -168,6 +168,10 @@ public:
 
             const uint8_t hello[] = {0x00, 'M', 'S', 'O', 'V', 'P', 'N', '1'};
             (void)send(udpFd, hello, sizeof(hello), 0);
+            const int udpFlags = fcntl(udpFd, F_GETFL, 0);
+            if (udpFlags >= 0) (void)fcntl(udpFd, F_SETFL, udpFlags | O_NONBLOCK);
+            const int packetFlags = fcntl(packetFd, F_GETFL, 0);
+            if (packetFlags >= 0) (void)fcntl(packetFd, F_SETFL, packetFlags | O_NONBLOCK);
 
             pollfd fds[2]{};
             fds[0].fd = packetFd;
