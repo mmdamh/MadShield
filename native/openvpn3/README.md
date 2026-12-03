@@ -60,3 +60,22 @@ to prove no engine-side direct egress occurs.
 External PKI callbacks, TAP, script directives, external credential files,
 split-route profiles, and automatic reconnect/rebind are not supported by this
 experimental integration.
+
+
+## Licensing and attribution
+
+OpenVPN 3 is dual-licensed upstream under AGPL-3.0-only or MPL-2.0. This
+integration selects **MPL-2.0** for the OpenVPN 3 Core component; the complete
+license text is shipped in
+`app/src/main/assets/third_party_licenses/OpenVPN-3-MPL-2.0.txt`. The source
+is pinned to the official OpenVPN repository commit recorded in
+`native/openvpn3.pin`; no upstream OpenVPN source files are modified.
+
+The existing Aether core source pinned in `native/aether-core.pin` is licensed
+under AGPL-3.0. Its license text is shipped in
+`app/src/main/assets/third_party_licenses/Aether-AGPL-3.0.txt`. MadShield's
+repository currently declares GPL-3.0. AGPLv3 has a compatibility provision
+for GPLv3, but distribution of the combined application may require conveying
+the combined work under AGPLv3. Review the project-level license and source
+offer before publishing APKs. This note is a technical attribution, not legal
+advice.
