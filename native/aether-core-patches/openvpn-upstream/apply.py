@@ -45,7 +45,10 @@ replace_once(
     """        let o = ip.octets();
         let host = if o[3] == 1 { 2 } else { 1 };
         let gw = Ipv4Address::new(o[0], o[1], o[2], host);
-        let _ = iface.routes_mut().add_default_ipv4_route(gw);""",
+        let enabled = std::env::var("AETHER_OPENVPN_DEFAULT4").map(|v| v != "0").unwrap_or(true);
+        if enabled {
+            let _ = iface.routes_mut().add_default_ipv4_route(gw);
+        }""",
     """        let gw = std::env::var("AETHER_OPENVPN_GATEWAY4")
             .ok()
             .and_then(|value| value.parse::<Ipv4Addr>().ok())
@@ -74,7 +77,10 @@ replace_once(
                 o[15] = if o[15] == 1 { 2 } else { 1 };
                 Ipv6Address::from(o)
             });
-        let _ = iface.routes_mut().add_default_ipv6_route(gw);""",
+        let enabled = std::env::var("AETHER_OPENVPN_DEFAULT6").map(|v| v != "0").unwrap_or(true);
+        if enabled {
+            let _ = iface.routes_mut().add_default_ipv6_route(gw);
+        }""",
 )
 
 print("OpenVPN upstream patch applied to pinned Aether source")

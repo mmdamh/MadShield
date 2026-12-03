@@ -38,6 +38,14 @@ pub async fn run() -> Result<()> {
     if ipv4.trim().is_empty() && ipv6.trim().is_empty() {
         return Err(AetherError::Other("OpenVPN supplied no tunnel address".into()));
     }
+    let default4 = env::var("AETHER_OPENVPN_DEFAULT4").unwrap_or_default() == "1";
+    let default6 = env::var("AETHER_OPENVPN_DEFAULT6").unwrap_or_default() == "1";
+    if !default4 && !default6 {
+        return Err(AetherError::Other("OpenVPN profile has no default route for the userspace upstream".into()));
+    }
+    if default4 && ipv4.trim().is_empty() || default6 && ipv6.trim().is_empty() {
+        return Err(AetherError::Other("OpenVPN default route has no matching tunnel address".into()));
+    }
 
     let mtu: usize = setting("AETHER_OPENVPN_MTU", "1400")?;
     if !(576..=9000).contains(&mtu) {
