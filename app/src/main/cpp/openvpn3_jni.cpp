@@ -22,6 +22,8 @@
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
+#include <cstdint>
+#include <stdexcept>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -164,9 +166,9 @@ public:
         push("CONTROL\t" + event.protocol + "\t" + event.payload);
     }
 
-    void log(const openvpn::ClientAPI::LogInfo &info) override {
-        // Do not log profile contents, credentials, or key material.
-        __android_log_print(ANDROID_LOG_DEBUG, TAG, "%s", info.text.c_str());
+    void log(const openvpn::ClientAPI::LogInfo &) override {
+        // OpenVPN log text is intentionally not forwarded: it can contain
+        // profile-derived endpoint and authentication diagnostics.
     }
 
     void external_pki_cert_request(openvpn::ClientAPI::ExternalPKICertRequest &request) override {
