@@ -139,7 +139,7 @@ public:
         int packetFd = -1;
         {
             std::lock_guard<std::mutex> guard(tunMutex_);
-            if (stackFd_ < 0) return false;
+            if (stackFd_ < 0 || tunClosing_) return false;
             packetFd = fcntl(stackFd_, F_DUPFD_CLOEXEC, 0);
         }
         if (packetFd < 0) return false;
@@ -201,8 +201,16 @@ public:
             return false;
         }
 
-        relayRunning_.store(true);
-        relayWorker_ = std::thread([this, packetFd, udpFd, token]() {
+        {
+            std::lock_guard<std::mutex> guard(tunMutex_);
+            if (stackFd_ < 0 || tunClosing_) {
+                close(udpFd);
+                close(packetFd);
+                push("PACKET_RELAY_ERROR\\tTUN endpoint was torn down during handshake");
+                return false;
+            }
+            relayRunning_.store(true);
+            relayWorker_ = std::thread([this, packetFd, udpFd, token]() {
             constexpr size_t MAX_QUEUED_PACKETS = 128;
             std::deque<std::vector<uint8_t>> toStack;
             std::deque<std::vector<uint8_t>> toOpenVpn;
@@ -280,7 +288,8 @@ public:
             relayRunning_.store(false);
             if (dropped > 0) push("PACKET_RELAY_DROPPED\t" + std::to_string(dropped));
             push("PACKET_RELAY_STOPPED");
-        });
+            });
+        }
         push("PACKET_RELAY_STARTED");
         return true;
     }
@@ -377,6 +386,7 @@ public:
         mtu_ = 1400;
         default4_ = false;
         default6_ = false;
+        tunClosing_ = true;
         return true;
     }
     bool tun_builder_set_layer(int layer) override { return layer == 3; }
@@ -437,16 +447,24 @@ public:
             push(std::string("TUN_ERROR\t socketpair failed: ") + std::strerror(errno));
             return -1;
         }
-        // OpenVPN owns pair[0] after this return. MadShield's future lwIP
-        // adapter owns pair[1], which is deliberately not the Android TUN FD.
+        // OpenVPN owns pair[0] after this return. Aether's smoltcp packet
+        // relay owns pair[1], which is deliberately not the Android TUN FD.
         openvpnFd_ = pair[0];
         stackFd_ = pair[1];
+        tunClosing_ = false;
         push("PACKET_ENDPOINT_READY");
         return openvpnFd_;
     }
 
     void tun_builder_establish_lite() override {}
-    void tun_builder_teardown(bool) override { stop_packet_relay(); close_stack_endpoint(); }
+    void tun_builder_teardown(bool) override {
+        {
+            std::lock_guard<std::mutex> guard(tunMutex_);
+            tunClosing_ = true;
+        }
+        stop_packet_relay();
+        close_stack_endpoint();
+    }
 
 private:
     void push(std::string event) {
@@ -464,6 +482,7 @@ private:
 
     void close_stack_endpoint() {
         std::lock_guard<std::mutex> guard(tunMutex_);
+        tunClosing_ = true;
         if (stackFd_ >= 0) close(stackFd_);
         stackFd_ = -1;
         // openvpnFd_ is owned by OpenVPN's Tun implementation after establish.
@@ -481,6 +500,7 @@ private:
     std::vector<TunnelAddress> addresses_;
     std::vector<std::string> dnsServers_;
     int mtu_ = 1400;
+    bool tunClosing_ = true;
     bool default4_ = false;
     bool default6_ = false;
     std::atomic<bool> relayRunning_{false};

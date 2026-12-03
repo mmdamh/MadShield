@@ -112,10 +112,10 @@ pub async fn run() -> Result<()> {
             let packet = &datagram[receive_token.len()..];
             if packet == HELLO {
                 peer_tx.send_replace(Some(peer));
-                let _ = receive_socket.send_to(&frame_packet(&receive_token, HELLO_ACK), peer).await;
+                let _ = receive_socket.send_to(&frame_packet(receive_token.as_slice(), HELLO_ACK), peer).await;
                 continue;
             }
-            if !matches!(packet.first().map(|byte| byte >> 4), Some(4 | 6)) {
+            if !matches!(packet.first().copied().map(|byte| byte >> 4), Some(4 | 6)) {
                 continue;
             }
             peer_tx.send_replace(Some(peer));
@@ -137,7 +137,7 @@ pub async fn run() -> Result<()> {
                     return;
                 }
             };
-            if let Err(error) = send_socket.send_to(&frame_packet(&send_token, &packet), peer).await {
+            if let Err(error) = send_socket.send_to(&frame_packet(send_token.as_slice(), &packet), peer).await {
                 log::warn!("[openvpn-upstream] packet IPC send failed: {error}");
             }
         }
