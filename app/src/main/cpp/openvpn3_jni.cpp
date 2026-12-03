@@ -370,7 +370,15 @@ public:
     }
 
     // OpenVPN's TunBuilder API configures a private userspace packet interface.
-    bool tun_builder_new() override { return true; }
+    bool tun_builder_new() override {
+        std::lock_guard<std::mutex> guard(tunMutex_);
+        addresses_.clear();
+        dnsServers_.clear();
+        mtu_ = 1400;
+        default4_ = false;
+        default6_ = false;
+        return true;
+    }
     bool tun_builder_set_layer(int layer) override { return layer == 3; }
     bool tun_builder_set_remote_address(const std::string &, bool) override { return true; }
     bool tun_builder_add_address(const std::string &address, int prefix,

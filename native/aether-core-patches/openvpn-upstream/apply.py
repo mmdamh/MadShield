@@ -205,6 +205,15 @@ replace_once(
     handshake(sock, auth).await?;""",
 )
 
+# The generic connector listener remains unauthenticated and is not the
+# OpenVPN loopback listener; keep its existing protocol behavior.
+replace_once(
+    socks,
+    "read_request(&mut sock))\\n        .await",
+    "read_request(&mut sock, None))\\n        .await",
+)
+
+
 replace_once(
     socks,
     """async fn handshake(sock: &mut TcpStream) -> Result<()> {
@@ -259,5 +268,8 @@ replace_once(
     Ok(())
 }""",
 )
+
+if "read_request(&mut sock))" in socks.read_text():
+    raise SystemExit("unpatched SOCKS request call remains")
 
 print("OpenVPN userspace-stack and authenticated SOCKS patch applied")
