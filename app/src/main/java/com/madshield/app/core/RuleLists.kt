@@ -113,8 +113,7 @@ class RuleLists private constructor(private val context: Context) {
 
     /**
      * Adds a list from a link. [viaSocksPort] is the engine's SOCKS port when the tunnel is up: the app itself
-     * is kept out of the VPN, and many list hosts are unreachable from a filtered network, so the download
-     * goes through the tunnel first and falls back to the plain connection.
+     * is kept out of the VPN, so the download goes through the tunnel and never falls back to the direct network.
      */
     fun addUrl(url: String, target: RuleTarget, viaSocksPort: Int?, displayName: String? = null) {
         val clean = normalizeUrl(url)
@@ -262,7 +261,7 @@ class RuleLists private constructor(private val context: Context) {
     /** Opens [url] (through the tunnel's SOCKS port first when given) and hands the stream to [use]. */
     private fun <T> fetch(url: String, viaSocksPort: Int?, consume: (InputStream) -> T): T {
         var last: Throwable? = null
-        val routes: List<Int?> = if (viaSocksPort != null) listOf(viaSocksPort, null) else listOf(null)
+        val routes = RuleDownloadRoutes.ports(viaSocksPort)
         for (port in routes) {
             try {
                 return openUrl(url, port).let { conn ->
