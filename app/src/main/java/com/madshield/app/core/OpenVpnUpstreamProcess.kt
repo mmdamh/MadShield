@@ -63,6 +63,14 @@ class OpenVpnUpstreamProcess(
         withContext(Dispatchers.IO) {
             stopInternal()
 
+            val parsed = OpenVpnProfileParser.parse(profile)
+            if (parsed !is OpenVpnProfileResult.Valid) {
+                throw IllegalArgumentException((parsed as OpenVpnProfileResult.Invalid).reason)
+            }
+            if (parsed.profile.requiresUsernamePassword && (username.isBlank() || password.isBlank())) {
+                throw IllegalArgumentException("This OpenVPN profile requires a username and password.")
+            }
+
             val nativeDir = File(context.applicationInfo.nativeLibraryDir)
             val aetherBinary = File(nativeDir, EngineEnv.ENGINE_BIN)
             if (!aetherBinary.isFile) {
@@ -144,6 +152,9 @@ class OpenVpnUpstreamProcess(
         }
 
     suspend fun stop() = withContext(Dispatchers.IO) { stopInternal() }
+
+    /** Synchronous teardown for the owning VpnService's background stop path. */
+    fun stopImmediately() = stopInternal()
 
     private suspend fun awaitOpenVpnConnected(handle: Long) {
         withTimeout(CONNECT_TIMEOUT_MS) {

@@ -170,6 +170,9 @@ data class EngineConfig(
     // instead of falling back to the raw network.
     val killSwitchEnabled: Boolean = true,
 
+    /** Use a saved OpenVPN profile as the protected userspace underlay for the selected engine. */
+    val openVpnUpstreamEnabled: Boolean = false,
+
     // Optional Cloudflare Zero Trust team. The secret lives in
     // Keystore-backed EncryptedSharedPreferences and reaches the core only
     // through its environment, never argv.

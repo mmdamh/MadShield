@@ -153,6 +153,12 @@ class EngineProcessManager(private val context: Context) {
 
     /** [chainLink] is the share link of the custom chain; only read when the chain is [PrivacyChain.SINGBOX]. */
     fun start(config: EngineConfig, ruleWriter: RuleFileWriter, secretEnv: Map<String, String>, chainLink: String? = null) {
+        if (config.openVpnUpstreamEnabled && OpenVpnUpstreamProcess.activeSocksUrl() == null) {
+            throw EnginePreflightException(
+                "OpenVPN upstream is enabled but no live OpenVPN packet bridge exists. " +
+                    "The engine will not start on the physical network."
+            )
+        }
         stop()
         waitForPreviousToDie()
         chainReady = false

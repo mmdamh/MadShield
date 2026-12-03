@@ -1,3 +1,5 @@
+data class SavedOpenVpnProfile(val source: String, val username: String, val password: String)
+
 package com.madshield.app.core
 
 import android.content.Context
@@ -45,6 +47,7 @@ class SettingsStore(private val context: Context) {
         val APP_SELECTION_MODE = stringPreferencesKey("app_selection_mode")
         val SELECTED_PACKAGES = stringSetPreferencesKey("selected_packages")
         val KILL_SWITCH = booleanPreferencesKey("kill_switch")
+        val OPENVPN_UPSTREAM = booleanPreferencesKey("openvpn_upstream_enabled")
         val ZT_TEAM = stringPreferencesKey("zt_team")
         val EXIT_LOC = stringPreferencesKey("exit_loc")
         val SCAN = stringPreferencesKey("scan_mode")
@@ -114,7 +117,7 @@ class SettingsStore(private val context: Context) {
         Keys.UI_SURFACE, Keys.UI_DENSITY, Keys.UI_FONT, Keys.UI_CONNECT_SIZE, Keys.UI_TAB_STYLE, Keys.UI_HOME_LAYOUT
     ).associateBy { it.name }
     private val backupBoolKeys = listOf(
-        Keys.KILL_SWITCH, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
+        Keys.KILL_SWITCH, Keys.OPENVPN_UPSTREAM, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
         Keys.LIVE_UPDATE, Keys.POWER_SAVER, Keys.UDP_ENABLED, Keys.MTU_AUTO, Keys.DOH_ON, Keys.DOH_VIA_TOR, Keys.DOH_SERVE_STALE,
         Keys.DOH_FOR_DIRECT, Keys.AMOLED, Keys.STORAGE_AUTO, Keys.STORAGE_KEEP_ENGINE, Keys.UI_TAB_LABELS, Keys.UI_HOME_GLOW
     ).associateBy { it.name }
@@ -179,6 +182,7 @@ class SettingsStore(private val context: Context) {
                 ?: AppSelectionMode.NONE,
             selectedPackages = p[Keys.SELECTED_PACKAGES] ?: emptySet(),
             killSwitchEnabled = p[Keys.KILL_SWITCH] ?: true,
+            openVpnUpstreamEnabled = p[Keys.OPENVPN_UPSTREAM] ?: false,
             zeroTrustTeam = p[Keys.ZT_TEAM],
             exitLoc = p[Keys.EXIT_LOC]?.takeIf { it.isNotBlank() },
             scanMode = CoreChoices.scanOrDefault(p[Keys.SCAN]),
@@ -302,6 +306,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.APP_SELECTION_MODE] = current.appSelectionMode.name
             p[Keys.SELECTED_PACKAGES] = current.selectedPackages
             p[Keys.KILL_SWITCH] = current.killSwitchEnabled
+            p[Keys.OPENVPN_UPSTREAM] = current.openVpnUpstreamEnabled
             if (current.zeroTrustTeam.isNullOrBlank()) p.remove(Keys.ZT_TEAM) else p[Keys.ZT_TEAM] = current.zeroTrustTeam
             if (current.exitLoc.isNullOrBlank()) p.remove(Keys.EXIT_LOC) else p[Keys.EXIT_LOC] = current.exitLoc
             p[Keys.SCAN] = current.scanMode
@@ -336,6 +341,44 @@ class SettingsStore(private val context: Context) {
             if (region == null) p.remove(Keys.PSIPHON_REGION) else p[Keys.PSIPHON_REGION] = region
         }
     }
+
+    /**
+     * Saves an OpenVPN profile and its credentials only in Keystore-backed encrypted storage.
+     * It is deliberately excluded from settings export/backup because the profile may contain a private key.
+     */
+    fun saveOpenVpnProfile(source: String, username: String = "", password: String = ""): OpenVpnProfileResult {
+        val parsed = OpenVpnProfileParser.parse(source)
+        if (parsed !is OpenVpnProfileResult.Valid) return parsed
+        if (username.toByteArray(Charsets.UTF_8).size > 255 || password.toByteArray(Charsets.UTF_8).size > 255) {
+            return OpenVpnProfileResult.Invalid("OpenVPN username and password must each be at most 255 UTF-8 bytes.")
+        }
+        val saved = runCatching {
+            encryptedPrefs.edit()
+                .putString("openvpn_profile", source)
+                .putString("openvpn_username", username)
+                .putString("openvpn_password", password)
+                .commit()
+        }.getOrDefault(false)
+        return if (saved) parsed else OpenVpnProfileResult.Invalid("The OpenVPN profile could not be encrypted and saved.")
+    }
+
+    /** Returns the locally encrypted OpenVPN profile; null also covers an unavailable Keystore. */
+    fun getOpenVpnProfile(): SavedOpenVpnProfile? = runCatching {
+        val source = encryptedPrefs.getString("openvpn_profile", null)?.takeIf { it.isNotBlank() } ?: return null
+        SavedOpenVpnProfile(
+            source = source,
+            username = encryptedPrefs.getString("openvpn_username", "") ?: "",
+            password = encryptedPrefs.getString("openvpn_password", "") ?: ""
+        )
+    }.getOrNull()
+
+    fun clearOpenVpnProfile(): Boolean = runCatching {
+        encryptedPrefs.edit()
+            .remove("openvpn_profile")
+            .remove("openvpn_username")
+            .remove("openvpn_password")
+            .commit()
+    }.getOrDefault(false)
 
     /**
      * Zero Trust service-token secret, Keystore-encrypted, separate from the rest. Null when none is saved OR when the
