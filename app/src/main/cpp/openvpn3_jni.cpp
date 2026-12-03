@@ -28,7 +28,6 @@
 #include <atomic>
 #include <cerrno>
 #include <cstring>
-#include <cerrno>
 #include <cstdint>
 #include <stdexcept>
 #include <deque>
@@ -144,43 +143,74 @@ public:
         }
         if (packetFd < 0) return false;
 
+        const int udpFd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        if (udpFd < 0) {
+            close(packetFd);
+            push("PACKET_RELAY_ERROR\tUDP socket creation failed");
+            return false;
+        }
+
+        sockaddr_in remote{};
+        remote.sin_family = AF_INET;
+        remote.sin_port = htons(static_cast<uint16_t>(port));
+        remote.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (connect(udpFd, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) != 0) {
+            close(udpFd);
+            close(packetFd);
+            push("PACKET_RELAY_ERROR\tUDP loopback connect failed");
+            return false;
+        }
+
+        // Do not publish a usable upstream until the Rust packet listener has
+        // accepted the peer and acknowledged the private IPC protocol.
+        const uint8_t hello[] = {0x00, 'M', 'S', 'O', 'V', 'P', 'N', '1'};
+        const uint8_t expectedAck[] = {0x00, 'M', 'S', 'A', 'C', 'K'};
+        if (send(udpFd, hello, sizeof(hello), 0) != static_cast<ssize_t>(sizeof(hello))) {
+            close(udpFd);
+            close(packetFd);
+            push("PACKET_RELAY_ERROR\tUDP hello send failed");
+            return false;
+        }
+        pollfd handshake{};
+        handshake.fd = udpFd;
+        handshake.events = POLLIN;
+        const int handshakeReady = poll(&handshake, 1, 2000);
+        uint8_t ack[16]{};
+        const ssize_t ackLength = handshakeReady > 0 ? recv(udpFd, ack, sizeof(ack), 0) : -1;
+        if (ackLength != static_cast<ssize_t>(sizeof(expectedAck)) ||
+            std::memcmp(ack, expectedAck, sizeof(expectedAck)) != 0) {
+            close(udpFd);
+            close(packetFd);
+            push("PACKET_RELAY_ERROR\tpacket listener handshake failed");
+            return false;
+        }
+
+        const int udpFlags = fcntl(udpFd, F_GETFL, 0);
+        const int packetFlags = fcntl(packetFd, F_GETFL, 0);
+        if (udpFlags < 0 || packetFlags < 0 ||
+            fcntl(udpFd, F_SETFL, udpFlags | O_NONBLOCK) != 0 ||
+            fcntl(packetFd, F_SETFL, packetFlags | O_NONBLOCK) != 0) {
+            close(udpFd);
+            close(packetFd);
+            push("PACKET_RELAY_ERROR\tfailed to configure nonblocking packet endpoints");
+            return false;
+        }
+
         relayRunning_.store(true);
-        relayWorker_ = std::thread([this, packetFd, port]() {
-            const int udpFd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-            if (udpFd < 0) {
-                close(packetFd);
-                relayRunning_.store(false);
-                push("PACKET_RELAY_ERROR\\tUDP socket creation failed");
-                return;
-            }
-
-            sockaddr_in remote{};
-            remote.sin_family = AF_INET;
-            remote.sin_port = htons(static_cast<uint16_t>(port));
-            remote.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            if (connect(udpFd, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) != 0) {
-                close(udpFd);
-                close(packetFd);
-                relayRunning_.store(false);
-                push("PACKET_RELAY_ERROR\\tUDP loopback connect failed");
-                return;
-            }
-
-            const uint8_t hello[] = {0x00, 'M', 'S', 'O', 'V', 'P', 'N', '1'};
-            (void)send(udpFd, hello, sizeof(hello), 0);
-            const int udpFlags = fcntl(udpFd, F_GETFL, 0);
-            if (udpFlags >= 0) (void)fcntl(udpFd, F_SETFL, udpFlags | O_NONBLOCK);
-            const int packetFlags = fcntl(packetFd, F_GETFL, 0);
-            if (packetFlags >= 0) (void)fcntl(packetFd, F_SETFL, packetFlags | O_NONBLOCK);
-
-            pollfd fds[2]{};
-            fds[0].fd = packetFd;
-            fds[0].events = POLLIN;
-            fds[1].fd = udpFd;
-            fds[1].events = POLLIN;
+        relayWorker_ = std::thread([this, packetFd, udpFd]() {
+            constexpr size_t MAX_QUEUED_PACKETS = 512;
+            std::deque<std::vector<uint8_t>> toStack;
+            std::deque<std::vector<uint8_t>> toOpenVpn;
             uint8_t buffer[65535];
+            uint64_t dropped = 0;
 
             while (relayRunning_.load()) {
+                pollfd fds[2]{};
+                fds[0].fd = packetFd;
+                fds[0].events = POLLIN | (toOpenVpn.empty() ? 0 : POLLOUT);
+                fds[1].fd = udpFd;
+                fds[1].events = POLLIN | (toStack.empty() ? 0 : POLLOUT);
+
                 const int ready = poll(fds, 2, 100);
                 if (ready < 0) {
                     if (errno == EINTR) continue;
@@ -188,16 +218,48 @@ public:
                 }
                 if (ready == 0) continue;
 
+                // OpenVPN -> Aether smoltcp.
                 if (fds[0].revents & POLLIN) {
                     const ssize_t length = recv(packetFd, buffer, sizeof(buffer), 0);
-                    if (length > 0) (void)send(udpFd, buffer, static_cast<size_t>(length), 0);
+                    if (length > 0) {
+                        if (toStack.size() < MAX_QUEUED_PACKETS) {
+                            toStack.emplace_back(buffer, buffer + length);
+                        } else {
+                            ++dropped;
+                        }
+                    } else if (length < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                        break;
+                    }
                 }
+
+                // Aether smoltcp -> OpenVPN.
                 if (fds[1].revents & POLLIN) {
                     const ssize_t length = recv(udpFd, buffer, sizeof(buffer), 0);
                     if (length > 0 && ((buffer[0] >> 4) == 4 || (buffer[0] >> 4) == 6)) {
-                        (void)send(packetFd, buffer, static_cast<size_t>(length), 0);
+                        if (toOpenVpn.size() < MAX_QUEUED_PACKETS) {
+                            toOpenVpn.emplace_back(buffer, buffer + length);
+                        } else {
+                            ++dropped;
+                        }
+                    } else if (length < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                        break;
                     }
                 }
+
+                if ((fds[1].revents & POLLOUT) && !toStack.empty()) {
+                    const auto &packet = toStack.front();
+                    const ssize_t sent = send(udpFd, packet.data(), packet.size(), 0);
+                    if (sent == static_cast<ssize_t>(packet.size())) toStack.pop_front();
+                    else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) break;
+                }
+
+                if ((fds[0].revents & POLLOUT) && !toOpenVpn.empty()) {
+                    const auto &packet = toOpenVpn.front();
+                    const ssize_t sent = send(packetFd, packet.data(), packet.size(), 0);
+                    if (sent == static_cast<ssize_t>(packet.size())) toOpenVpn.pop_front();
+                    else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) break;
+                }
+
                 if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) break;
                 if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) break;
             }
@@ -205,6 +267,7 @@ public:
             close(udpFd);
             close(packetFd);
             relayRunning_.store(false);
+            if (dropped > 0) push("PACKET_RELAY_DROPPED\t" + std::to_string(dropped));
             push("PACKET_RELAY_STOPPED");
         });
         push("PACKET_RELAY_STARTED");

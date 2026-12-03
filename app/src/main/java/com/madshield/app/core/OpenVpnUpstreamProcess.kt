@@ -49,9 +49,11 @@ class OpenVpnUpstreamProcess(
     @Volatile private var nativeHandle = 0L
     @Volatile private var stackProcess: Process? = null
     @Volatile private var outputJob: Job? = null
+    @Volatile private var eventJob: Job? = null
+    @Volatile private var openVpnConnected = false
 
     val isRunning: Boolean
-        get() = nativeHandle != 0L && stackProcess?.isAlive == true
+        get() = openVpnConnected && nativeHandle != 0L && stackProcess?.isAlive == true
 
     /**
      * Connects the supplied OpenVPN profile and starts the smoltcp-backed
@@ -77,6 +79,7 @@ class OpenVpnUpstreamProcess(
                 }
 
                 awaitOpenVpnConnected(handle)
+                openVpnConnected = true
                 val rawConfig = OpenVpn3Native.nativeGetTunnelConfig(handle)
                     ?: throw IllegalStateException("OpenVPN 3 did not return tunnel configuration.")
                 val tunnel = parseTunnelConfig(rawConfig)
@@ -127,6 +130,7 @@ class OpenVpnUpstreamProcess(
                 }
 
                 activeProxy = "socks5h://127.0.0.1:" + SOCKS_PORT
+                monitorOpenVpnSession(handle)
                 RingLogBuffer.append(
                     "[openvpn-upstream] packet bridge active; IPv4=" + tunnel.ipv4.isNotBlank() +
                         " IPv6=" + tunnel.ipv6.isNotBlank() + " MTU=" + tunnel.mtu +
@@ -147,14 +151,46 @@ class OpenVpnUpstreamProcess(
                 val event = OpenVpn3Native.nativePollEvent(handle)
                 if (event != null) {
                     RingLogBuffer.append("[openvpn] " + event.take(240))
-                    if (event.startsWith("EVENT\\tCONNECTED")) return@withTimeout
-                    if (event.startsWith("ERROR\\t") ||
-                        event.startsWith("CONNECT_ERROR\\t") ||
-                        event.startsWith("PROFILE_ERROR\\t") ||
-                        event.startsWith("CREDENTIAL_ERROR\\t") ||
-                        event.startsWith("NATIVE_ERROR\\t")
+                    if (event.startsWith("EVENT\tCONNECTED")) return@withTimeout
+                    if (event.startsWith("ERROR\t") ||
+                        event.startsWith("CONNECT_ERROR\t") ||
+                        event.startsWith("PROFILE_ERROR\t") ||
+                        event.startsWith("CREDENTIAL_ERROR\t") ||
+                        event.startsWith("NATIVE_ERROR\t") ||
+                        event.startsWith("CONNECT_EXIT\t")
                     ) {
-                        throw IllegalStateException("OpenVPN connection failed: " + event.substringAfter('\\t').take(200))
+                        throw IllegalStateException("OpenVPN connection failed: " + event.substringAfter('\t').take(200))
+                    }
+                }
+                delay(100)
+            }
+        }
+    }
+
+    /**
+     * OpenVPN teardown replaces its private packet endpoint. Until a full
+     * re-establish/rebind state machine exists, any disconnect or relay failure
+     * disables the upstream and tears down the userspace stack. Engines keep
+     * their SOCKS upstream configured, so failure is closed rather than direct.
+     */
+    private fun monitorOpenVpnSession(handle: Long) {
+        eventJob?.cancel()
+        eventJob = scope.launch {
+            while (nativeHandle == handle) {
+                val event = OpenVpn3Native.nativePollEvent(handle)
+                if (event != null) {
+                    RingLogBuffer.append("[openvpn] " + event.take(200))
+                    val failed = event.startsWith("ERROR\t") ||
+                        event.startsWith("EVENT\tDISCONNECTED") ||
+                        event.startsWith("CONNECT_ERROR\t") ||
+                        event.startsWith("PACKET_RELAY_ERROR\t") ||
+                        event == "PACKET_RELAY_STOPPED"
+                    if (failed) {
+                        openVpnConnected = false
+                        activeProxy = null
+                        RingLogBuffer.append("[openvpn-upstream] upstream lost; fail-closed, reconnect required")
+                        stackProcess?.destroy()
+                        return@launch
                     }
                 }
                 delay(100)
@@ -188,6 +224,9 @@ class OpenVpnUpstreamProcess(
 
     private fun stopInternal() {
         activeProxy = null
+        openVpnConnected = false
+        eventJob?.cancel()
+        eventJob = null
         outputJob?.cancel()
         outputJob = null
 

@@ -262,12 +262,18 @@ class EngineProcessManager(private val context: Context) {
         // OpenVPN upstream currently carries Aether's TCP-based MASQUE-H2 transport.
         // UDP/QUIC and WireGuard must not silently bypass the selected underlay.
         OpenVpnUpstreamProcess.activeSocksUrl()?.let { upstream ->
+            if (chain != PrivacyChain.NONE) {
+                throw EnginePreflightException(
+                    "OpenVPN upstream cannot yet be composed with the selected Tor/Psiphon/sing-box chain. " +
+                        "Turn the privacy chain off before using this underlay."
+                )
+            }
             val supported = config.protocol == Protocol.MASQUE_H2 ||
                 (config.protocol == Protocol.GOOL && config.masqueHttp2)
             if (!supported) {
                 throw EnginePreflightException(
-                    "The OpenVPN upstream currently supports MASQUE-H2 (or GOOL with HTTP/2). " +
-                        "Choose that transport before starting this engine."
+                    "OpenVPN upstream currently supports MASQUE-H2 (or GOOL with HTTP/2) only. " +
+                        "WireGuard, HTTP/3 and automatic transport selection are blocked to prevent direct fallback."
                 )
             }
             env["AETHER_UPSTREAM"] = upstream

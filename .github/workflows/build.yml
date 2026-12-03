@@ -511,7 +511,6 @@ jobs:
   build-native-openvpn3:
     name: Build OpenVPN 3 Core (arm64-v8a)
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -847,7 +846,7 @@ jobs:
   build-apk:
     # build-native-singbox and build-native-singtun are listed so their artifacts are ready; if one failed (continue-on-error) the APK is built without it.
     needs: [build-native-aether, build-native-tun2socks, build-native-singbox, build-native-singtun, build-native-fxvpn, build-native-openvpn3]
-    if: ${{ !cancelled() && needs.build-native-aether.result == 'success' && needs.build-native-tun2socks.result == 'success' }}
+    if: ${{ !cancelled() && needs.build-native-aether.result == 'success' && needs.build-native-tun2socks.result == 'success' && needs.build-native-openvpn3.result == 'success' }}
     runs-on: ubuntu-24.04
     # Read-only. This job holds the signing key, so it must not be able to publish or write anything.
     permissions:
@@ -893,13 +892,8 @@ jobs:
             else
               echo "NOTE: no sing-box TUN engine for $abi in this build (Settings > Tunnel engine will say so)"
             fi
-            # optional: OpenVPN 3 is staged but remains deliberately unwired until the userspace IP stack
-            # and engine dialers are complete.
-            if [ -f "dist-native/openvpn3-$abi/libmadshield_openvpn.so" ]; then
-              cp "dist-native/openvpn3-$abi/libmadshield_openvpn.so" "app/src/main/jniLibs/$abi/"
-            else
-              echo "NOTE: OpenVPN 3 JNI was not built; OpenVPN upstream remains unavailable in this APK"
-            fi
+            # OpenVPN 3 JNI is required by the experimental upstream adapter.
+            cp "dist-native/openvpn3-$abi/libmadshield_openvpn.so" "app/src/main/jniLibs/$abi/"
           done
 
       # update19: phones with 16 KB memory pages (Android 15+ option) cannot load a library whose segments are only 4 KB

@@ -1,37 +1,55 @@
-# OpenVPN 3 Core integration
+# OpenVPN 3 userspace upstream for MadShield
 
-The official OpenVPN 3 source is fetched by `scripts/fetch-openvpn3.sh` at the exact
-commit in `native/openvpn3.pin`. Do not edit the fetched source or replace it with
-an unreviewed fork.
+OpenVPN 3 is fetched from the official `OpenVPN/openvpn3` repository at the
+exact commit in `native/openvpn3.pin`. The source is not forked or edited;
+MadShield adds only the local CMake target through the overlay.
 
-## Current native boundary
+## Packet and routing path
 
-`app/src/main/cpp/openvpn3_jni.cpp` wraps the official `ClientAPI::OpenVPNClient`.
-Its `TunBuilderBase` implementation creates a private `AF_UNIX/SOCK_DGRAM`
-socketpair. OpenVPN owns one endpoint; the other is exposed as a duplicated packet
-FD for a future userspace IP stack.
+```
+Android apps
+  -> the existing MadShield VpnService TUN
+  -> existing HEV / sing-box TUN bridge
+  -> selected MadShield engine
+       Aether: AETHER_UPSTREAM=socks5h://127.0.0.1:1820
+       Foxy:   network.upstream_proxy=127.0.0.1:1820
+  -> local Aether smoltcp SOCKS5 listener
+  -> smoltcp IP stack
+  -> loopback UDP packet IPC (hello/ack + bounded queues)
+  -> private AF_UNIX/SOCK_DGRAM socketpair
+  -> OpenVPN 3 Core
+  -> protected outer OpenVPN socket
+  -> university OpenVPN gateway
+```
 
-This is deliberately NOT the Android `VpnService` TUN FD. The Android service
-remains the only system VPN owner. The OpenVPN socket-protection callback delegates
-to the existing `VpnService.protect(fd)` API to keep the OpenVPN transport socket
-outside the system VPN route and prevent recursion.
+The Android service remains the only Android VPN owner. OpenVPN 3 owns one end
+of a private packet socketpair; it never receives the Android TUN descriptor.
+The JNI relay requires a successful loopback hello/ack before it reports ready.
+Aether's existing smoltcp stack consumes and produces complete IPv4/IPv6
+packets. Its default routes follow the families negotiated by OpenVPN; the
+existing WARP route heuristic is retained only for normal Aether mode.
 
-## Not yet an enabled feature
+## Supported engine routes (experimental)
 
-The packet endpoint is not itself a TCP/IP stack. No engine is allowed to use this
-upstream until all of the following are implemented and tested:
+- Aether MASQUE over HTTP/2 (TCP).
+- Aether GOOL only when its carrier is explicitly HTTP/2.
+- Foxy through its existing SOCKS5 upstream-proxy facility; the core selects
+  HTTP/2 automatically because a SOCKS5 upstream cannot carry QUIC.
 
-1. A userspace IP stack consumes and produces complete IPv4/IPv6 packets on the
-   packet FD, including TCP, UDP, DNS, MTU and fragmentation handling.
-2. Engine-specific dialers route their outbound sockets through that stack. A
-   generic SOCKS setting or sharing the Android TUN FD is not equivalent.
-3. The route is fail-closed and verified with packet captures / DNS leak tests.
+The following are deliberately rejected while this upstream is active:
+WireGuard/UDP, MASQUE HTTP/3, automatic transport selection, and Aether's
+Tor/Psiphon/sing-box privacy chains. Those paths are not yet composed with the
+OpenVPN underlay and must never silently fall back to the physical network.
 
-The Kotlin API is a low-level integration boundary and is not wired into the
-connection UI or service yet. Do not report a successful connection based solely
-on OpenVPN's CONNECTED event; require the engine-side end-to-end probe.
+## Remaining acceptance work
 
-## Licensing
+The profile import/selection UI and service lifecycle hookup are not enabled
+yet. The parser is only a conservative preflight; OpenVPN 3's native profile
+parser remains authoritative. Before exposing this feature, test a real
+university `.ovpn` profile on Android ARM64, verify TCP and DNS through the
+OpenVPN tunnel, verify fail-closed behavior on disconnect, and capture packets
+to prove no engine-side direct egress occurs.
 
-OpenVPN 3 files carry their own SPDX licensing notices. Review the pinned
-upstream `LICENSE.md` and preserve all notices when distributing the binary.
+External PKI callbacks, TAP, script directives, external credential files,
+split-route profiles, and automatic reconnect/rebind are not supported by this
+experimental integration.
