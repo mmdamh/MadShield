@@ -155,6 +155,20 @@ class EngineProcessManager(private val context: Context) {
     fun start(config: EngineConfig, ruleWriter: RuleFileWriter, secretEnv: Map<String, String>, chainLink: String? = null) {
         stop()
         waitForPreviousToDie()
+        if (config.openVpnUpstreamEnabled && OpenVpnUpstreamProcess.activeSocksUrl() == null) {
+            throw EnginePreflightException(
+                "OpenVPN upstream is enabled but no live OpenVPN packet bridge exists. " +
+                    "The engine will not start on the physical network."
+            )
+        }
+        if (config.openVpnUpstreamEnabled &&
+            config.engineKind == EngineKind.FIREFOX &&
+            config.effectiveChain != PrivacyChain.NONE
+        ) {
+            throw EnginePreflightException(
+                "Foxy cannot currently be composed with the selected Tor/Psiphon/sing-box chain over OpenVPN."
+            )
+        }
         chainReady = false
         synchronized(chainLock) { generation++ }
         foxyConnection = config.engineKind == EngineKind.FIREFOX
@@ -215,7 +229,13 @@ class EngineProcessManager(private val context: Context) {
             )
         }
 
-        val routesFile = ruleWriter.writeRoutesFile(config.directRules, config.blockRules)
+        // Direct-routing rules would bypass the OpenVPN underlay. Keep block rules,
+        // but force every non-blocked engine connection through the selected tunnel.
+        val directRules = if (config.openVpnUpstreamEnabled) emptyList() else config.directRules
+        if (config.openVpnUpstreamEnabled && config.directRules.isNotEmpty()) {
+            RingLogBuffer.append("[vpn] direct-routing rules are suppressed while the OpenVPN underlay is active")
+        }
+        val routesFile = ruleWriter.writeRoutesFile(directRules, config.blockRules)
         // Who owns which port, and whether RouteFront runs at all (see FrontPlan). With a chain on and no local
         // DoH this is exactly update10: the front only exists when routing rules need it.
         val dohActive = config.dohActive
@@ -257,7 +277,27 @@ class EngineProcessManager(private val context: Context) {
             chainBinPath = if (chain == PrivacyChain.PSIPHON) psiphonBin.absolutePath else null,
             chainDirPath = chainDir?.absolutePath,
             plan = plan
-        )
+        ).toMutableMap()
+
+        // OpenVPN upstream currently carries Aether's TCP-based MASQUE-H2 transport.
+        // UDP/QUIC and WireGuard must not silently bypass the selected underlay.
+        OpenVpnUpstreamProcess.activeSocksUrl()?.let { upstream ->
+            if (chain != PrivacyChain.NONE) {
+                throw EnginePreflightException(
+                    "OpenVPN upstream cannot yet be composed with the selected Tor/Psiphon/sing-box chain. " +
+                        "Turn the privacy chain off before using this underlay."
+                )
+            }
+            val supported = config.protocol == Protocol.MASQUE_H2 ||
+                (config.protocol == Protocol.GOOL && config.masqueHttp2)
+            if (!supported) {
+                throw EnginePreflightException(
+                    "OpenVPN upstream currently supports MASQUE-H2 (or GOOL with HTTP/2) only. " +
+                        "WireGuard, HTTP/3 and automatic transport selection are blocked to prevent direct fallback."
+                )
+            }
+            env["AETHER_UPSTREAM"] = upstream
+        }
 
         val pb = ProcessBuilder(bin.absolutePath)
             .directory(context.filesDir)
@@ -270,7 +310,7 @@ class EngineProcessManager(private val context: Context) {
         // Log the NON-secret part of the configuration only.
         RingLogBuffer.append(
             "[engine] starting ${bin.name} " +
-                env.filterKeys { it.startsWith("AETHER_") && !it.contains("SECRET") && !it.contains("TOKEN") }
+                env.filterKeys { it.startsWith("AETHER_") && !it.contains("SECRET") && !it.contains("TOKEN") && it != "AETHER_UPSTREAM" }
                     .entries.joinToString(" ") { "${it.key}=${it.value}" }
         )
 
@@ -350,7 +390,12 @@ class EngineProcessManager(private val context: Context) {
     private fun startFirefox(config: EngineConfig, ruleWriter: RuleFileWriter) {
         fxNote = null
         FxSession.stopForConnection() // the Foxy page's own core makes room: a connection needs its own login and ports
-        val routesFile = ruleWriter.writeRoutesFile(config.directRules, config.blockRules)
+        // Direct-routing rules would escape the OpenVPN underlay; block rules remain active.
+        val directRules = if (config.openVpnUpstreamEnabled) emptyList() else config.directRules
+        if (config.openVpnUpstreamEnabled && config.directRules.isNotEmpty()) {
+            RingLogBuffer.append("[fxvpn] direct-routing rules are suppressed while the OpenVPN underlay is active")
+        }
+        val routesFile = ruleWriter.writeRoutesFile(directRules, config.blockRules)
         val ruleMatcher = if (routesFile != null) RouteMatcher.fromFile(routesFile) else null
         val plan = FrontPlan.of(PrivacyChain.NONE, config.dohActive, ruleMatcher != null && !ruleMatcher.isEmpty, config.socksPort, config.udpEffective)
         check(plan.frontOn) { "the Foxy engine always runs behind the routing front" }

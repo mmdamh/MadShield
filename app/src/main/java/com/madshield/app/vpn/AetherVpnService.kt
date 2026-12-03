@@ -94,6 +94,7 @@ class AetherVpnService : VpnService() {
     /** The engine of THIS connection, chosen once in connect() from the settings snapshot (a change applies at the next connect). */
     @Volatile private var tunEngine: TunEngine? = null
     private var healthJob: Job? = null
+    @Volatile private var openVpnUpstream: OpenVpnUpstreamProcess? = null
     private lateinit var engine: EngineProcessManager
     private lateinit var ruleWriter: RuleFileWriter
     private lateinit var chainSwapper: ChainLinkSwapper
@@ -231,6 +232,16 @@ class AetherVpnService : VpnService() {
             reportLockdown()
         }
 
+        if (baseConfig.openVpnUpstreamEnabled) {
+            val savedProfile = settingsStore.getOpenVpnProfile()
+                ?: throw IllegalStateException("OpenVPN upstream is enabled, but no encrypted profile is saved.")
+            openVpnUpstream?.stopImmediately()
+            val underlay = OpenVpnUpstreamProcess(this, this)
+            openVpnUpstream = underlay
+            underlay.start(savedProfile.source, savedProfile.username, savedProfile.password)
+            RingLogBuffer.append("[vpn] OpenVPN userspace upstream is ready")
+        }
+
         // Connect in up to three steps, each only when the previous one failed:
         //  1. exactly what the user configured;
         //  2. the same without ECH, if the failure was the ECH key lookup (that
@@ -347,6 +358,8 @@ class AetherVpnService : VpnService() {
         healthJob?.cancel()
         stopBridge()
         engine.stop()
+        openVpnUpstream?.stopImmediately()
+        openVpnUpstream = null
         if (killSwitchHeld && tunFd != null) {
             // update19: Kill Switch ON. A startup error (missing or altered file, failed preflight) is NOT a reason to
             // give the raw network back: the engine attempts that fail already keep the TUN (see connect()), and this
@@ -793,6 +806,8 @@ class AetherVpnService : VpnService() {
         InsightHub.clear()
         stopBridge()
         engine.stop()
+        openVpnUpstream?.stopImmediately()
+        openVpnUpstream = null
         releaseTun()
         AetherController.setLockdown(null)
         RouteMatcher.clearCache()
@@ -827,6 +842,8 @@ class AetherVpnService : VpnService() {
             sampleUsage(true) // last totals of this connection, while the counters still exist
             stopBridge()
             runCatching { engine.stop() }
+            runCatching { openVpnUpstream?.stopImmediately() }
+            openVpnUpstream = null
             runCatching { releaseTun() }
             AetherController.setLockdown(null)
             AetherController.setState(ConnectionState.Idle)

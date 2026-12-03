@@ -205,6 +205,49 @@ fun main() {
     check("chain failure then waiting phase", ReconnectPolicy.delayMs(4, false, 0.0, true) == ReconnectPolicy.WAIT_SCREEN_OFF_MS)
     check("stable window is 10 min", ReconnectPolicy.STABLE_AFTER_MS == 600_000L)
 
+    // ---- Experimental OpenVPN .ovpn preflight parser
+    val ovpn = """
+        client
+        dev tun
+        proto udp
+        remote vpn.university.example 1194
+        auth-user-pass
+        <ca>
+        -----BEGIN CERTIFICATE-----
+        TEST-ONLY
+        -----END CERTIFICATE-----
+        </ca>
+        <cert>
+        -----BEGIN CERTIFICATE-----
+        TEST-ONLY
+        -----END CERTIFICATE-----
+        </cert>
+        <key>
+        -----BEGIN PRIVATE KEY-----
+        TEST-ONLY
+        -----END PRIVATE KEY-----
+        </key>
+    """.trimIndent()
+    val parsedOvpn = OpenVpnProfileParser.parse(ovpn)
+    check("ovpn: valid inline-cert profile parsed", parsedOvpn is OpenVpnProfileResult.Valid)
+    check("ovpn: remote endpoint and UDP retained", (parsedOvpn as? OpenVpnProfileResult.Valid)?.profile?.let {
+        it.remotes.single().host == "vpn.university.example" && it.remotes.single().port == 1194 && it.protocol == "udp"
+    } == true)
+    check("ovpn: inline private material is detected, not interpreted", (parsedOvpn as? OpenVpnProfileResult.Valid)?.profile?.let {
+        it.hasInlineCa && it.hasInlineClientCertificate && it.hasInlinePrivateKey && it.requiresUsernamePassword
+    } == true)
+    check("ovpn: TCP client transport accepted", OpenVpnProfileParser.parse("client\ndev tun\nproto tcp-client\nremote vpn.example 443") is OpenVpnProfileResult.Valid)
+    check("ovpn: multiple remotes retained", (OpenVpnProfileParser.parse("client\ndev tun\nremote a.example 1194\nremote b.example 443") as? OpenVpnProfileResult.Valid)?.profile?.remotes?.size == 2)
+    check("ovpn: empty profile rejected", OpenVpnProfileParser.parse("") is OpenVpnProfileResult.Invalid)
+    check("ovpn: missing remote rejected", OpenVpnProfileParser.parse("client\ndev tun") is OpenVpnProfileResult.Invalid)
+    check("ovpn: TAP rejected", OpenVpnProfileParser.parse("client\ndev tap\nremote vpn.example") is OpenVpnProfileResult.Invalid)
+    check("ovpn: external private-key path rejected", OpenVpnProfileParser.parse("client\ndev tun\nremote vpn.example\nkey /sdcard/key.pem") is OpenVpnProfileResult.Invalid)
+    check("ovpn: script directives rejected", OpenVpnProfileParser.parse("client\ndev tun\nremote vpn.example\nscript-security 2") is OpenVpnProfileResult.Invalid)
+    check("ovpn: management interface rejected", OpenVpnProfileParser.parse("client\ndev tun\nremote vpn.example\nmanagement 127.0.0.1 7505") is OpenVpnProfileResult.Invalid)
+    check("ovpn: malformed inline block rejected", OpenVpnProfileParser.parse("client\ndev tun\nremote vpn.example\n<ca>\nCERT") is OpenVpnProfileResult.Invalid)
+    check("ovpn: conflicting tls-auth and tls-crypt rejected", OpenVpnProfileParser.parse("client\ndev tun\nremote vpn.example\n<tls-auth>\nx\n</tls-auth>\n<tls-crypt>\nx\n</tls-crypt>") is OpenVpnProfileResult.Invalid)
+    check("ovpn: oversized profile rejected", OpenVpnProfileParser.parse("x".repeat(512 * 1024 + 1)) is OpenVpnProfileResult.Invalid)
+
     dohTests()
     linkProfileTests()
     stabilityTests()

@@ -199,7 +199,10 @@ object FxEnvironment {
     fun build(
         socksPort: Int, apiPort: Int, creds: FxCredentials, dns: List<String>, tmpDir: String,
         systemDns: List<String> = emptyList(), helloSplit: FxHelloSplit = FxHelloSplit.DEFAULT,
-        sessions: Int = FxSessions.DEFAULT, transport: FxTransport = FxTransport.DEFAULT, guardianRelay: String? = null
+        sessions: Int = FxSessions.DEFAULT, transport: FxTransport = FxTransport.DEFAULT, guardianRelay: String? = null,
+        upstreamProxy: String? = null,
+        upstreamProxyUsername: String? = null,
+        upstreamProxyPassword: String? = null
     ): Map<String, String> {
         require(socksPort in 1024..65535 && apiPort in 1024..65535 && socksPort != apiPort) { "bad ports" }
         val env = linkedMapOf(
@@ -221,11 +224,19 @@ object FxEnvironment {
         env["MFX_UPSTREAM_CONNS"] = FxSessions.clean(sessions).toString() // also always sent, for the same reason
         env["MFX_TRANSPORT"] = transport.stored
         FxRelay.clean(guardianRelay)?.let { env["MFX_GUARDIAN_RELAY"] = it } // only the user's own address, never a default
+        upstreamProxy?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            env["MFX_UPSTREAM_PROXY"] = it
+            upstreamProxyUsername?.takeIf(String::isNotEmpty)?.let { user -> env["MFX_UPSTREAM_PROXY_USERNAME"] = user }
+            upstreamProxyPassword?.takeIf(String::isNotEmpty)?.let { pass -> env["MFX_UPSTREAM_PROXY_PASSWORD"] = pass }
+        }
         return env
     }
 
     /** The keys that must never reach the in-app log. */
-    fun isSecret(key: String): Boolean = key == "MFX_SOCKS_PASS" || key == "MFX_SOCKS_USER"
+    fun isSecret(key: String): Boolean = key in setOf(
+        "MFX_SOCKS_PASS", "MFX_SOCKS_USER",
+        "MFX_UPSTREAM_PROXY_USERNAME", "MFX_UPSTREAM_PROXY_PASSWORD"
+    )
 }
 
 // ---------------------------------------------------------------------------------------------------- API models
