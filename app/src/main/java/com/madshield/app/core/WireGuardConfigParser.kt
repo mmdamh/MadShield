@@ -194,7 +194,10 @@ object WireGuardConfigParser {
     }
 
     private fun parseReserved(value: String): List<Int> {
-        val bytes = csv(value).map { it.toIntOrNull()?.takeIf { n -> n in 0..255 }
+        // Reserved is a fixed-width byte tuple: unlike AllowedIPs/DNS, repeated
+        // values are meaningful and must not be collapsed by the generic CSV helper.
+        val parts = value.split(',', ' ', '\t').map(String::trim).filter(String::isNotEmpty)
+        val bytes = parts.map { it.toIntOrNull()?.takeIf { n -> n in 0..255 }
             ?: throw IllegalArgumentException("Reserved must contain three bytes.") }
         if (bytes.size != 3) throw IllegalArgumentException("Reserved must contain exactly three bytes.")
         return bytes
