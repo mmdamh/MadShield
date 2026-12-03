@@ -93,6 +93,15 @@ jobs:
           test "$(git -C native/aether-core rev-parse HEAD)" = "$pin"
           echo "aether-core @ $pin"
 
+      # Adds a separate --openvpn-upstream mode backed by Aether's existing smoltcp stack.
+      # Normal Aether operation is unchanged; the extra mode is used only by the dedicated upstream process.
+      - name: Apply OpenVPN userspace-stack integration
+        run: |
+          set -e
+          python3 native/aether-core-patches/openvpn-upstream/apply.py native/aether-core
+          grep -q 'pub mod openvpn_upstream;' native/aether-core/aether/src/lib.rs
+          grep -q 'AETHER_OPENVPN_GATEWAY4' native/aether-core/aether/src/netstack.rs
+
       # OPTIONAL core patch (off by default). Create the empty file native/aether-core-patches/health-interval/ENABLED
       # to apply it: it makes the WireGuard health probe interval configurable (AETHER_WG_HEALTH_SECS), which the
       # app's Battery saver sets to 10 s instead of the core's fixed 3 s. The script changes nothing and FAILS the
