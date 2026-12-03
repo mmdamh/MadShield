@@ -42,6 +42,7 @@ class OpenVpnUpstreamProcess(
         @Volatile private var activeProxy: String? = null
 
         fun activeSocksUrl(): String? = activeProxy
+        fun activeSocksAddress(): String? = activeProxy?.removePrefix("socks5h://")
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
