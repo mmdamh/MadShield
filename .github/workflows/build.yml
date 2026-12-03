@@ -24,7 +24,7 @@ on:
   push:
     # main publishes the normal "Latest" release; test/** branches build too and publish a PRE-release
     # (never marked Latest) so a test build can be downloaded on a phone without touching the real releases.
-    branches: [main, "test/**"]
+    branches: [main, "test/**", "experimental/**"]
 
 # Least privilege: nothing in this workflow may write to the repository, except the separate
 # "release" job at the end, which is the only one with contents: write and has no signing key.
