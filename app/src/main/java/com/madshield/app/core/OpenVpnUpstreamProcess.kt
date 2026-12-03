@@ -1,0 +1,255 @@
+package com.madshield.app.core
+
+import android.content.Context
+import android.net.VpnService
+import com.madshield.app.util.RingLogBuffer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.TimeUnit
+
+/**
+ * Experimental OpenVPN underlay owner.
+ *
+ * Starts OpenVPN 3 in-process, then starts Aether's existing smoltcp stack in
+ * its dedicated --openvpn-upstream mode. The two exchange raw IP packets over
+ * a loopback-only UDP IPC bridge. The resulting SOCKS5 endpoint is suitable
+ * only for engines which explicitly support an upstream SOCKS dialer.
+ *
+ * This class is not called by the normal VPN connection path yet. Do not mark
+ * the feature enabled until the device-level university Wi-Fi test passes.
+ */
+class OpenVpnUpstreamProcess(
+    private val context: Context,
+    private val vpnService: VpnService
+) {
+    companion object {
+        const val PACKET_PORT = 19000
+        const val SOCKS_PORT = 1820
+        private const val CONNECT_TIMEOUT_MS = 120_000L
+        private const val STACK_TIMEOUT_MS = 15_000L
+
+        @Volatile private var activeProxy: String? = null
+
+        fun activeSocksUrl(): String? = activeProxy
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var nativeHandle = 0L
+    @Volatile private var stackProcess: Process? = null
+    @Volatile private var outputJob: Job? = null
+
+    val isRunning: Boolean
+        get() = nativeHandle != 0L && stackProcess?.isAlive == true
+
+    /**
+     * Connects the supplied OpenVPN profile and starts the smoltcp-backed
+     * loopback SOCKS endpoint. This does not start any MadShield engine.
+     */
+    suspend fun start(profile: String, username: String = "", password: String = ""): String =
+        withContext(Dispatchers.IO) {
+            stopInternal()
+
+            val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+            val aetherBinary = File(nativeDir, EngineEnv.ENGINE_BIN)
+            if (!aetherBinary.isFile) {
+                throw EnginePreflightException("The Aether core is missing; the OpenVPN userspace stack cannot start.")
+            }
+
+            val handle = OpenVpn3Native.nativeCreate(vpnService)
+            if (handle == 0L) throw IllegalStateException("OpenVPN 3 native session could not be created.")
+            nativeHandle = handle
+
+            try {
+                if (!OpenVpn3Native.nativeStart(handle, profile, username, password)) {
+                    throw IllegalArgumentException("OpenVPN 3 rejected the profile or credentials before connecting.")
+                }
+
+                awaitOpenVpnConnected(handle)
+                val rawConfig = OpenVpn3Native.nativeGetTunnelConfig(handle)
+                    ?: throw IllegalStateException("OpenVPN 3 did not return tunnel configuration.")
+                val tunnel = parseTunnelConfig(rawConfig)
+                validateTunnel(tunnel)
+
+                val builder = ProcessBuilder(aetherBinary.absolutePath, "--openvpn-upstream")
+                    .directory(context.filesDir)
+                    .redirectErrorStream(true)
+                builder.environment().apply {
+                    keys.removeAll { EngineEnvironment.isInherited(it) }
+                    putAll(
+                        mapOf(
+                            "AETHER_OPENVPN_IPV4" to tunnel.ipv4,
+                            "AETHER_OPENVPN_IPV6" to tunnel.ipv6,
+                            "AETHER_OPENVPN_GATEWAY4" to tunnel.gateway4,
+                            "AETHER_OPENVPN_GATEWAY6" to tunnel.gateway6,
+                            "AETHER_OPENVPN_MTU" to tunnel.mtu.toString(),
+                            "AETHER_OPENVPN_DEFAULT4" to if (tunnel.default4) "1" else "0",
+                            "AETHER_OPENVPN_DEFAULT6" to if (tunnel.default6) "1" else "0",
+                            "AETHER_OPENVPN_PACKET_ADDR" to ("127.0.0.1:" + PACKET_PORT),
+                            "AETHER_OPENVPN_SOCKS" to ("127.0.0.1:" + SOCKS_PORT)
+                        )
+                    )
+                    if (tunnel.dns.isNotBlank()) put("AETHER_DNS", tunnel.dns)
+                }
+
+                val process = builder.start()
+                stackProcess = process
+                runCatching { process.outputStream.close() }
+                outputJob = scope.launch {
+                    runCatching {
+                        BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                RingLogBuffer.append("[openvpn-stack] " + line)
+                            }
+                        }
+                    }
+                    if (stackProcess === process) {
+                        activeProxy = null
+                        RingLogBuffer.append("[openvpn-stack] userspace stack process exited")
+                    }
+                }
+
+                awaitSocksReady()
+                if (!OpenVpn3Native.nativeAttachPacketRelay(handle, PACKET_PORT)) {
+                    throw IllegalStateException("OpenVPN packet relay could not attach to the smoltcp stack.")
+                }
+
+                activeProxy = "socks5h://127.0.0.1:" + SOCKS_PORT
+                RingLogBuffer.append(
+                    "[openvpn-upstream] packet bridge active; IPv4=" + tunnel.ipv4.isNotBlank() +
+                        " IPv6=" + tunnel.ipv6.isNotBlank() + " MTU=" + tunnel.mtu +
+                        " DNS=" + tunnel.dns.split(',').count { it.isNotBlank() }
+                )
+                activeProxy!!
+            } catch (error: Throwable) {
+                stopInternal()
+                throw error
+            }
+        }
+
+    suspend fun stop() = withContext(Dispatchers.IO) { stopInternal() }
+
+    private suspend fun awaitOpenVpnConnected(handle: Long) {
+        withTimeout(CONNECT_TIMEOUT_MS) {
+            while (true) {
+                val event = OpenVpn3Native.nativePollEvent(handle)
+                if (event != null) {
+                    RingLogBuffer.append("[openvpn] " + event.take(240))
+                    if (event.startsWith("EVENT\\tCONNECTED")) return@withTimeout
+                    if (event.startsWith("ERROR\\t") ||
+                        event.startsWith("CONNECT_ERROR\\t") ||
+                        event.startsWith("PROFILE_ERROR\\t") ||
+                        event.startsWith("CREDENTIAL_ERROR\\t") ||
+                        event.startsWith("NATIVE_ERROR\\t")
+                    ) {
+                        throw IllegalStateException("OpenVPN connection failed: " + event.substringAfter('\\t').take(200))
+                    }
+                }
+                delay(100)
+            }
+        }
+    }
+
+    private suspend fun awaitSocksReady() {
+        withTimeout(STACK_TIMEOUT_MS) {
+            while (true) {
+                val ready = runCatching {
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress("127.0.0.1", SOCKS_PORT), 250)
+                        socket.soTimeout = 500
+                        socket.getOutputStream().write(byteArrayOf(5, 1, 0))
+                        socket.getOutputStream().flush()
+                        val version = socket.getInputStream().read()
+                        val method = socket.getInputStream().read()
+                        version == 5 && method == 0
+                    }
+                }.getOrDefault(false)
+                if (ready) return@withTimeout
+                val process = stackProcess
+                if (process?.isAlive == false) {
+                    throw IllegalStateException("Aether smoltcp upstream process exited before its SOCKS5 listener was ready.")
+                }
+                delay(100)
+            }
+        }
+    }
+
+    private fun stopInternal() {
+        activeProxy = null
+        outputJob?.cancel()
+        outputJob = null
+
+        val handle = nativeHandle
+        nativeHandle = 0L
+        if (handle != 0L) {
+            runCatching { OpenVpn3Native.nativeStop(handle) }
+            runCatching { OpenVpn3Native.nativeDestroy(handle) }
+        }
+
+        val process = stackProcess
+        stackProcess = null
+        if (process != null) {
+            runCatching { process.destroy() }
+            runCatching {
+                if (!process.waitFor(750, TimeUnit.MILLISECONDS)) process.destroyForcibly()
+            }
+        }
+    }
+
+    private data class TunnelConfig(
+        val ipv4: String,
+        val ipv6: String,
+        val gateway4: String,
+        val gateway6: String,
+        val mtu: Int,
+        val dns: String,
+        val default4: Boolean,
+        val default6: Boolean
+    )
+
+    private fun parseTunnelConfig(raw: String): TunnelConfig {
+        val fields = raw.split(';').mapNotNull { item ->
+            val at = item.indexOf('=')
+            if (at <= 0) null else item.substring(0, at) to item.substring(at + 1)
+        }.toMap()
+        return TunnelConfig(
+            ipv4 = fields["ipv4"].orEmpty(),
+            ipv6 = fields["ipv6"].orEmpty(),
+            gateway4 = fields["gateway4"].orEmpty(),
+            gateway6 = fields["gateway6"].orEmpty(),
+            mtu = fields["mtu"]?.toIntOrNull() ?: 1400,
+            dns = fields["dns"].orEmpty(),
+            default4 = fields["default4"] == "1",
+            default6 = fields["default6"] == "1"
+        )
+    }
+
+    private fun validateTunnel(tunnel: TunnelConfig) {
+        if (tunnel.ipv4.isBlank() && tunnel.ipv6.isBlank()) {
+            throw IllegalStateException("OpenVPN connected without an IPv4 or IPv6 tunnel address.")
+        }
+        if (!tunnel.default4 && !tunnel.default6) {
+            throw IllegalStateException("This OpenVPN profile does not install a default route; it cannot be used as a full upstream.")
+        }
+        if (tunnel.default4 && tunnel.ipv4.isBlank()) {
+            throw IllegalStateException("OpenVPN requested an IPv4 default route without an IPv4 tunnel address.")
+        }
+        if (tunnel.default6 && tunnel.ipv6.isBlank()) {
+            throw IllegalStateException("OpenVPN requested an IPv6 default route without an IPv6 tunnel address.")
+        }
+        if (tunnel.mtu !in 576..9000) {
+            throw IllegalStateException("OpenVPN supplied an unsupported MTU.")
+        }
+    }
+}
