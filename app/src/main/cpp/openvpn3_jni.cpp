@@ -15,7 +15,7 @@
 #include <jni.h>
 #include <android/log.h>
 
-#include <openvpn/client/ovpncli.hpp>
+#include "ovpncli.hpp"
 #include <openvpn/client/dns_options.hpp>
 
 #include <sys/socket.h>
@@ -76,6 +76,7 @@ public:
     }
 
     bool start(const std::string &profile, const std::string &username, const std::string &password) {
+        if (worker_.joinable()) worker_.join();
         std::lock_guard<std::mutex> guard(stateMutex_);
         if (started_) return false;
         openvpn::ClientAPI::Config config;
@@ -247,7 +248,7 @@ MadShieldOpenVPN *from_handle(jlong handle) {
 }
 } // namespace
 
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     g_vm = vm;
     return JNI_VERSION_1_6;
 }
