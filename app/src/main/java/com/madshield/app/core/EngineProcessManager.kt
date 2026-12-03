@@ -221,7 +221,13 @@ class EngineProcessManager(private val context: Context) {
             )
         }
 
-        val routesFile = ruleWriter.writeRoutesFile(config.directRules, config.blockRules)
+        // Direct-routing rules would bypass the OpenVPN underlay. Keep block rules,
+        // but force every non-blocked engine connection through the selected tunnel.
+        val directRules = if (config.openVpnUpstreamEnabled) emptyList() else config.directRules
+        if (config.openVpnUpstreamEnabled && config.directRules.isNotEmpty()) {
+            RingLogBuffer.append("[vpn] direct-routing rules are suppressed while the OpenVPN underlay is active")
+        }
+        val routesFile = ruleWriter.writeRoutesFile(directRules, config.blockRules)
         // Who owns which port, and whether RouteFront runs at all (see FrontPlan). With a chain on and no local
         // DoH this is exactly update10: the front only exists when routing rules need it.
         val dohActive = config.dohActive
@@ -376,7 +382,12 @@ class EngineProcessManager(private val context: Context) {
     private fun startFirefox(config: EngineConfig, ruleWriter: RuleFileWriter) {
         fxNote = null
         FxSession.stopForConnection() // the Foxy page's own core makes room: a connection needs its own login and ports
-        val routesFile = ruleWriter.writeRoutesFile(config.directRules, config.blockRules)
+        // Direct-routing rules would escape the OpenVPN underlay; block rules remain active.
+        val directRules = if (config.openVpnUpstreamEnabled) emptyList() else config.directRules
+        if (config.openVpnUpstreamEnabled && config.directRules.isNotEmpty()) {
+            RingLogBuffer.append("[fxvpn] direct-routing rules are suppressed while the OpenVPN underlay is active")
+        }
+        val routesFile = ruleWriter.writeRoutesFile(directRules, config.blockRules)
         val ruleMatcher = if (routesFile != null) RouteMatcher.fromFile(routesFile) else null
         val plan = FrontPlan.of(PrivacyChain.NONE, config.dohActive, ruleMatcher != null && !ruleMatcher.isEmpty, config.socksPort, config.udpEffective)
         check(plan.frontOn) { "the Foxy engine always runs behind the routing front" }

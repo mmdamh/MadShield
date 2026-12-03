@@ -206,7 +206,7 @@ public:
             if (stackFd_ < 0 || tunClosing_) {
                 close(udpFd);
                 close(packetFd);
-                push("PACKET_RELAY_ERROR\\tTUN endpoint was torn down during handshake");
+                push("PACKET_RELAY_ERROR\tTUN endpoint was torn down during handshake");
                 return false;
             }
             relayRunning_.store(true);

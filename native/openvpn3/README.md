@@ -38,6 +38,9 @@ existing WARP route heuristic is retained only for normal Aether mode.
 - Foxy through its existing SOCKS5 upstream-proxy facility; the core selects
   HTTP/2 automatically because a SOCKS5 upstream cannot carry QUIC.
 
+Direct-routing rules are suppressed while the underlay is active; block rules remain in force. This is intentional:
+a "Direct" rule would bypass the underlay and could leak app traffic onto the university Wi-Fi.
+
 The following are deliberately rejected while this upstream is active:
 WireGuard/UDP, MASQUE HTTP/3, automatic transport selection, and Aether's
 Tor/Psiphon/sing-box privacy chains. Those paths are not yet composed with the
