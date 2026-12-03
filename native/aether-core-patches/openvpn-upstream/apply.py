@@ -209,8 +209,8 @@ replace_once(
 # OpenVPN loopback listener; keep its existing protocol behavior.
 replace_once(
     socks,
-    "read_request(&mut sock))\\n        .await",
-    "read_request(&mut sock, None))\\n        .await",
+    "read_request(&mut sock))\n        .await",
+    "read_request(&mut sock, None))\n        .await",
 )
 
 

@@ -148,6 +148,7 @@ class OpenVpnUpstreamProcess(
                 currentCoroutineContext().ensureActive()
                 val process = builder.start()
                 stackProcess = process
+                currentCoroutineContext().ensureActive()
                 runCatching { process.outputStream.close() }
                 outputJob = scope.launch {
                     runCatching {
@@ -238,13 +239,8 @@ class OpenVpnUpstreamProcess(
                         event.startsWith("PACKET_RELAY_ERROR\t") ||
                         event == "PACKET_RELAY_STOPPED"
                     if (failed) {
-                        openVpnConnected = false
-                        activeProxy = null
-                        activeAddress = null
-                        activeUsername = null
-                        activePassword = null
                         RingLogBuffer.append("[openvpn-upstream] upstream lost; fail-closed, reconnect required")
-                        stackProcess?.destroy()
+                        stopInternal()
                         return@launch
                     }
                 }

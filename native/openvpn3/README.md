@@ -47,7 +47,8 @@ OpenVPN underlay and must never silently fall back to the physical network.
 
 The AetherVpnService lifecycle is wired behind the encrypted
 `openVpnUpstreamEnabled` setting and an encrypted saved profile. The profile
-import/selection UI is not exposed yet. The parser is only a conservative
+import/selection UI is not exposed yet, so the setting/profile store currently
+has no user-facing control. The parser is only a conservative
 preflight; OpenVPN 3's native profile parser remains authoritative. Before exposing this feature, test a real
 university `.ovpn` profile on Android ARM64, verify TCP and DNS through the
 OpenVPN tunnel, verify fail-closed behavior on disconnect, and capture packets
