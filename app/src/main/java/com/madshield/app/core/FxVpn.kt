@@ -199,7 +199,8 @@ object FxEnvironment {
     fun build(
         socksPort: Int, apiPort: Int, creds: FxCredentials, dns: List<String>, tmpDir: String,
         systemDns: List<String> = emptyList(), helloSplit: FxHelloSplit = FxHelloSplit.DEFAULT,
-        sessions: Int = FxSessions.DEFAULT, transport: FxTransport = FxTransport.DEFAULT, guardianRelay: String? = null
+        sessions: Int = FxSessions.DEFAULT, transport: FxTransport = FxTransport.DEFAULT, guardianRelay: String? = null,
+        upstreamProxy: String? = null
     ): Map<String, String> {
         require(socksPort in 1024..65535 && apiPort in 1024..65535 && socksPort != apiPort) { "bad ports" }
         val env = linkedMapOf(
@@ -221,6 +222,7 @@ object FxEnvironment {
         env["MFX_UPSTREAM_CONNS"] = FxSessions.clean(sessions).toString() // also always sent, for the same reason
         env["MFX_TRANSPORT"] = transport.stored
         FxRelay.clean(guardianRelay)?.let { env["MFX_GUARDIAN_RELAY"] = it } // only the user's own address, never a default
+        upstreamProxy?.trim()?.takeIf { it.isNotEmpty() }?.let { env["MFX_UPSTREAM_PROXY"] = it }
         return env
     }
 
