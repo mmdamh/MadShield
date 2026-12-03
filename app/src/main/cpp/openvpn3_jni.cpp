@@ -155,7 +155,7 @@ public:
         remote.sin_family = AF_INET;
         remote.sin_port = htons(static_cast<uint16_t>(port));
         remote.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (connect(udpFd, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) != 0) {
+        if (::connect(udpFd, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) != 0) {
             close(udpFd);
             close(packetFd);
             push("PACKET_RELAY_ERROR\tUDP loopback connect failed");
