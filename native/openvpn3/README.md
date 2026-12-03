@@ -13,9 +13,9 @@ Android apps
   -> selected MadShield engine
        Aether: AETHER_UPSTREAM=socks5h://127.0.0.1:1820
        Foxy:   network.upstream_proxy=127.0.0.1:1820
-  -> local Aether smoltcp SOCKS5 listener
+  -> local Aether smoltcp SOCKS5 listener (RFC 1929 auth + per-session packet token)
   -> smoltcp IP stack
-  -> loopback UDP packet IPC (hello/ack + bounded queues)
+  -> loopback UDP packet IPC (random per-session token, hello/ack + bounded queues)
   -> private AF_UNIX/SOCK_DGRAM socketpair
   -> OpenVPN 3 Core
   -> protected outer OpenVPN socket
@@ -24,7 +24,7 @@ Android apps
 
 The Android service remains the only Android VPN owner. OpenVPN 3 owns one end
 of a private packet socketpair; it never receives the Android TUN descriptor.
-The JNI relay requires a successful loopback hello/ack before it reports ready.
+The JNI relay requires a successful token-authenticated loopback hello/ack before it reports ready. The local SOCKS5 listener also requires random per-session RFC 1929 credentials; neither credential is logged or persisted.
 Aether's existing smoltcp stack consumes and produces complete IPv4/IPv6
 packets. Its default routes follow the families negotiated by OpenVPN; the
 existing WARP route heuristic is retained only for normal Aether mode.

@@ -1,9 +1,8 @@
 //! OpenVPN-backed userspace upstream for MadShield.
 //!
 //! OpenVPN 3 delivers complete IP packets to a local UDP packet bridge. This
-//! process feeds them into the existing smoltcp netstack and exposes that
-//! stack through a loopback-only SOCKS5 listener. The packet bridge is local
-//! IPC, not a network route and not an Android VpnService/TUN descriptor.
+//! process feeds them into Aether's existing smoltcp netstack and exposes that
+//! stack through an authenticated, loopback-only SOCKS5 listener.
 
 use std::{
     env,
@@ -24,11 +23,19 @@ use crate::{
 
 const HELLO: &[u8] = &[0x00, b'M', b'S', b'O', b'V', b'P', b'N', b'1'];
 const HELLO_ACK: &[u8] = &[0x00, b'M', b'S', b'A', b'C', b'K'];
-const MAX_PACKET: usize = 65_535;
+const TOKEN_LENGTH: usize = 32;
+const MAX_PACKET: usize = 65_535 + TOKEN_LENGTH;
 
 fn setting<T: std::str::FromStr>(name: &str, fallback: &str) -> Result<T> {
     let value = env::var(name).unwrap_or_else(|_| fallback.to_string());
     value.parse().map_err(|_| AetherError::Other(format!("invalid {name}")))
+}
+
+fn frame_packet(token: &[u8], packet: &[u8]) -> Vec<u8> {
+    let mut framed = Vec::with_capacity(token.len() + packet.len());
+    framed.extend_from_slice(token);
+    framed.extend_from_slice(packet);
+    framed
 }
 
 /// Runs only when the process is invoked with --openvpn-upstream.
@@ -43,8 +50,25 @@ pub async fn run() -> Result<()> {
     if !default4 && !default6 {
         return Err(AetherError::Other("OpenVPN profile has no default route for the userspace upstream".into()));
     }
-    if default4 && ipv4.trim().is_empty() || default6 && ipv6.trim().is_empty() {
+    if (default4 && ipv4.trim().is_empty()) || (default6 && ipv6.trim().is_empty()) {
         return Err(AetherError::Other("OpenVPN default route has no matching tunnel address".into()));
+    }
+
+    let token = env::var("AETHER_OPENVPN_PACKET_TOKEN")
+        .map_err(|_| AetherError::Other("OpenVPN packet token is missing".into()))?;
+    if token.len() != TOKEN_LENGTH || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AetherError::Other("OpenVPN packet token is invalid".into()));
+    }
+    let token = Arc::new(token.into_bytes());
+
+    let socks_user = env::var("AETHER_OPENVPN_SOCKS_USER")
+        .map_err(|_| AetherError::Other("OpenVPN upstream SOCKS username is missing".into()))?;
+    let socks_password = env::var("AETHER_OPENVPN_SOCKS_PASS")
+        .map_err(|_| AetherError::Other("OpenVPN upstream SOCKS password is missing".into()))?;
+    if socks_user.is_empty() || socks_password.is_empty()
+        || socks_user.as_bytes().len() > 255 || socks_password.as_bytes().len() > 255
+    {
+        return Err(AetherError::Other("OpenVPN upstream SOCKS credentials are invalid".into()));
     }
 
     let mtu: usize = setting("AETHER_OPENVPN_MTU", "1400")?;
@@ -64,9 +88,10 @@ pub async fn run() -> Result<()> {
     let stack = netstack::spawn(&ipv4, &ipv6, mtu, packet_in_rx, packet_out_tx)?;
     let (peer_tx, mut peer_rx) = watch::channel::<Option<SocketAddr>>(None);
 
-    // Receive packet datagrams from the JNI relay. A one-time magic handshake
-    // establishes the return address before the first smoltcp SYN is emitted.
+    // Every datagram is token-prefixed. The random per-session token prevents
+    // other apps on Android's shared loopback interface from injecting packets.
     let receive_socket = Arc::clone(&packet_socket);
+    let receive_token = Arc::clone(&token);
     tokio::spawn(async move {
         let mut buffer = vec![0u8; MAX_PACKET];
         loop {
@@ -77,17 +102,19 @@ pub async fn run() -> Result<()> {
                     return;
                 }
             };
-            if !peer.ip().is_loopback() {
+            if !peer.ip().is_loopback() || length <= receive_token.len() {
                 continue;
             }
-            let packet = &buffer[..length];
+            let datagram = &buffer[..length];
+            if !datagram.starts_with(receive_token.as_slice()) {
+                continue;
+            }
+            let packet = &datagram[receive_token.len()..];
             if packet == HELLO {
                 peer_tx.send_replace(Some(peer));
-                let _ = receive_socket.send_to(HELLO_ACK, peer).await;
+                let _ = receive_socket.send_to(&frame_packet(&receive_token, HELLO_ACK), peer).await;
                 continue;
             }
-            // Ignore non-IP control/noise datagrams. OpenVPN's private TUN
-            // socket carries raw IPv4/IPv6 packets without a length prefix.
             if !matches!(packet.first().map(|byte| byte >> 4), Some(4 | 6)) {
                 continue;
             }
@@ -98,8 +125,8 @@ pub async fn run() -> Result<()> {
         }
     });
 
-    // Return smoltcp-generated packets to the JNI relay which feeds OpenVPN 3.
     let send_socket = Arc::clone(&packet_socket);
+    let send_token = Arc::clone(&token);
     tokio::spawn(async move {
         while let Some(packet) = packet_out_rx.recv().await {
             let peer = loop {
@@ -110,7 +137,7 @@ pub async fn run() -> Result<()> {
                     return;
                 }
             };
-            if let Err(error) = send_socket.send_to(&packet, peer).await {
+            if let Err(error) = send_socket.send_to(&frame_packet(&send_token, &packet), peer).await {
                 log::warn!("[openvpn-upstream] packet IPC send failed: {error}");
             }
         }
@@ -118,9 +145,9 @@ pub async fn run() -> Result<()> {
 
     let listener = TcpListener::bind(socks_addr).await?;
     log::info!(
-        "[openvpn-upstream] smoltcp ready mtu={mtu} ipv4={} ipv6={} socks={socks_addr}",
+        "[openvpn-upstream] authenticated smoltcp ready mtu={mtu} ipv4={} ipv6={} socks={socks_addr}",
         if ipv4.is_empty() { "-" } else { &ipv4 },
         if ipv6.is_empty() { "-" } else { &ipv6 }
     );
-    socks::serve(listener, stack).await
+    socks::serve_authenticated(listener, stack, socks_user, socks_password).await
 }

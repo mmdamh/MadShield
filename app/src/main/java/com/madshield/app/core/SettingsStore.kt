@@ -1,7 +1,5 @@
 package com.madshield.app.core
 
-data class SavedOpenVpnProfile(val source: String, val username: String, val password: String)
-
 import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,6 +12,8 @@ import com.madshield.app.ui.theme.Palettes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+
+data class SavedOpenVpnProfile(val source: String, val username: String, val password: String)
 
 private val Context.dataStore by preferencesDataStore(name = "aethershield_settings")
 
@@ -117,7 +117,7 @@ class SettingsStore(private val context: Context) {
         Keys.UI_SURFACE, Keys.UI_DENSITY, Keys.UI_FONT, Keys.UI_CONNECT_SIZE, Keys.UI_TAB_STYLE, Keys.UI_HOME_LAYOUT
     ).associateBy { it.name }
     private val backupBoolKeys = listOf(
-        Keys.KILL_SWITCH, Keys.OPENVPN_UPSTREAM, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
+        Keys.KILL_SWITCH, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
         Keys.LIVE_UPDATE, Keys.POWER_SAVER, Keys.UDP_ENABLED, Keys.MTU_AUTO, Keys.DOH_ON, Keys.DOH_VIA_TOR, Keys.DOH_SERVE_STALE,
         Keys.DOH_FOR_DIRECT, Keys.AMOLED, Keys.STORAGE_AUTO, Keys.STORAGE_KEEP_ENGINE, Keys.UI_TAB_LABELS, Keys.UI_HOME_GLOW
     ).associateBy { it.name }
@@ -363,15 +363,17 @@ class SettingsStore(private val context: Context) {
     }
 
     /** Returns the locally encrypted OpenVPN profile; null also covers an unavailable Keystore. */
-    fun getOpenVpnProfile(): SavedOpenVpnProfile? = runCatching {
-        val source = encryptedPrefs.getString("openvpn_profile", null)?.takeIf { it.isNotBlank() }
-            ?: return@runCatching null
-        SavedOpenVpnProfile(
-            source = source,
-            username = encryptedPrefs.getString("openvpn_username", "") ?: "",
-            password = encryptedPrefs.getString("openvpn_password", "") ?: ""
-        )
-    }.getOrNull()
+    fun getOpenVpnProfile(): SavedOpenVpnProfile? {
+        return runCatching {
+            val source = encryptedPrefs.getString("openvpn_profile", null)?.takeIf { it.isNotBlank() }
+                ?: return@runCatching null
+            SavedOpenVpnProfile(
+                source = source,
+                username = encryptedPrefs.getString("openvpn_username", "") ?: "",
+                password = encryptedPrefs.getString("openvpn_password", "") ?: ""
+            )
+        }.getOrNull()
+    }
 
     fun clearOpenVpnProfile(): Boolean = runCatching {
         encryptedPrefs.edit()

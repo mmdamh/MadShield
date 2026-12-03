@@ -101,6 +101,7 @@ jobs:
           python3 native/aether-core-patches/openvpn-upstream/apply.py native/aether-core
           grep -q 'pub mod openvpn_upstream;' native/aether-core/aether/src/lib.rs
           grep -q 'AETHER_OPENVPN_GATEWAY4' native/aether-core/aether/src/netstack.rs
+          grep -q 'serve_authenticated' native/aether-core/aether/src/socks.rs
 
       # OPTIONAL core patch (off by default). Create the empty file native/aether-core-patches/health-interval/ENABLED
       # to apply it: it makes the WireGuard health probe interval configurable (AETHER_WG_HEALTH_SECS), which the

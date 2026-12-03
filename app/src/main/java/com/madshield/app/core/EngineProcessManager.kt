@@ -296,7 +296,7 @@ class EngineProcessManager(private val context: Context) {
         // Log the NON-secret part of the configuration only.
         RingLogBuffer.append(
             "[engine] starting ${bin.name} " +
-                env.filterKeys { it.startsWith("AETHER_") && !it.contains("SECRET") && !it.contains("TOKEN") }
+                env.filterKeys { it.startsWith("AETHER_") && !it.contains("SECRET") && !it.contains("TOKEN") && it != "AETHER_UPSTREAM" }
                     .entries.joinToString(" ") { "${it.key}=${it.value}" }
         )
 

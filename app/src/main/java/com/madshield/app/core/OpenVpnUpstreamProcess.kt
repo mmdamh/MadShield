@@ -16,6 +16,7 @@ import java.io.File
 import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 /**
@@ -40,9 +41,20 @@ class OpenVpnUpstreamProcess(
         private const val STACK_TIMEOUT_MS = 15_000L
 
         @Volatile private var activeProxy: String? = null
+        @Volatile private var activeAddress: String? = null
+        @Volatile private var activeUsername: String? = null
+        @Volatile private var activePassword: String? = null
 
         fun activeSocksUrl(): String? = activeProxy
-        fun activeSocksAddress(): String? = activeProxy?.removePrefix("socks5h://")
+        fun activeSocksAddress(): String? = activeAddress
+        fun activeSocksUsername(): String? = activeUsername
+        fun activeSocksPassword(): String? = activePassword
+
+        private fun randomHex(byteCount: Int): String {
+            val bytes = ByteArray(byteCount)
+            SecureRandom().nextBytes(bytes)
+            return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -93,6 +105,9 @@ class OpenVpnUpstreamProcess(
                 val tunnel = parseTunnelConfig(rawConfig)
                 validateTunnel(tunnel)
 
+                val packetToken = randomHex(16)
+                val socksUsername = randomHex(8)
+                val socksPassword = randomHex(16)
                 val builder = ProcessBuilder(aetherBinary.absolutePath, "--openvpn-upstream")
                     .directory(context.filesDir)
                     .redirectErrorStream(true)
@@ -108,7 +123,10 @@ class OpenVpnUpstreamProcess(
                             "AETHER_OPENVPN_DEFAULT4" to if (tunnel.default4) "1" else "0",
                             "AETHER_OPENVPN_DEFAULT6" to if (tunnel.default6) "1" else "0",
                             "AETHER_OPENVPN_PACKET_ADDR" to ("127.0.0.1:" + PACKET_PORT),
-                            "AETHER_OPENVPN_SOCKS" to ("127.0.0.1:" + SOCKS_PORT)
+                            "AETHER_OPENVPN_PACKET_TOKEN" to packetToken,
+                            "AETHER_OPENVPN_SOCKS" to ("127.0.0.1:" + SOCKS_PORT),
+                            "AETHER_OPENVPN_SOCKS_USER" to socksUsername,
+                            "AETHER_OPENVPN_SOCKS_PASS" to socksPassword
                         )
                     )
                     if (tunnel.dns.isNotBlank()) put("AETHER_DNS", tunnel.dns)
@@ -128,16 +146,22 @@ class OpenVpnUpstreamProcess(
                     }
                     if (stackProcess === process) {
                         activeProxy = null
+                        activeAddress = null
+                        activeUsername = null
+                        activePassword = null
                         RingLogBuffer.append("[openvpn-stack] userspace stack process exited")
                     }
                 }
 
-                awaitSocksReady()
-                if (!OpenVpn3Native.nativeAttachPacketRelay(handle, PACKET_PORT)) {
+                awaitSocksReady(socksUsername, socksPassword)
+                if (!OpenVpn3Native.nativeAttachPacketRelay(handle, PACKET_PORT, packetToken)) {
                     throw IllegalStateException("OpenVPN packet relay could not attach to the smoltcp stack.")
                 }
 
-                activeProxy = "socks5h://127.0.0.1:" + SOCKS_PORT
+                activeAddress = "127.0.0.1:" + SOCKS_PORT
+                activeUsername = socksUsername
+                activePassword = socksPassword
+                activeProxy = "socks5h://" + socksUsername + ":" + socksPassword + "@" + activeAddress
                 monitorOpenVpnSession(handle)
                 RingLogBuffer.append(
                     "[openvpn-upstream] packet bridge active; IPv4=" + tunnel.ipv4.isNotBlank() +
@@ -199,6 +223,9 @@ class OpenVpnUpstreamProcess(
                     if (failed) {
                         openVpnConnected = false
                         activeProxy = null
+                        activeAddress = null
+                        activeUsername = null
+                        activePassword = null
                         RingLogBuffer.append("[openvpn-upstream] upstream lost; fail-closed, reconnect required")
                         stackProcess?.destroy()
                         return@launch
@@ -209,18 +236,23 @@ class OpenVpnUpstreamProcess(
         }
     }
 
-    private suspend fun awaitSocksReady() {
+    private suspend fun awaitSocksReady(username: String, password: String) {
         withTimeout(STACK_TIMEOUT_MS) {
             while (true) {
                 val ready = runCatching {
                     Socket().use { socket ->
                         socket.connect(InetSocketAddress("127.0.0.1", SOCKS_PORT), 250)
                         socket.soTimeout = 500
-                        socket.getOutputStream().write(byteArrayOf(5, 1, 0))
+                        socket.getOutputStream().write(byteArrayOf(5, 1, 2))
                         socket.getOutputStream().flush()
                         val version = socket.getInputStream().read()
                         val method = socket.getInputStream().read()
-                        version == 5 && method == 0
+                        if (version != 5 || method != 2) return@use false
+                        val user = username.toByteArray(Charsets.UTF_8)
+                        val pass = password.toByteArray(Charsets.UTF_8)
+                        socket.getOutputStream().write(byteArrayOf(1, user.size.toByte()) + user + byteArrayOf(pass.size.toByte()) + pass)
+                        socket.getOutputStream().flush()
+                        socket.getInputStream().read() == 1 && socket.getInputStream().read() == 0
                     }
                 }.getOrDefault(false)
                 if (ready) return@withTimeout
@@ -235,6 +267,9 @@ class OpenVpnUpstreamProcess(
 
     private fun stopInternal() {
         activeProxy = null
+        activeAddress = null
+        activeUsername = null
+        activePassword = null
         openVpnConnected = false
         eventJob?.cancel()
         eventJob = null

@@ -29,7 +29,7 @@ object OpenVpn3Native {
     @JvmStatic external fun nativeGetTunnelConfig(handle: Long): String?
 
     /** Starts the local UDP packet bridge to the Aether smoltcp process. */
-    @JvmStatic external fun nativeAttachPacketRelay(handle: Long, port: Int): Boolean
+    @JvmStatic external fun nativeAttachPacketRelay(handle: Long, port: Int, packetToken: String): Boolean
 
     /** Returns a duplicated packet endpoint FD for diagnostics only. */
     @JvmStatic external fun nativeGetPacketFd(handle: Long): Int

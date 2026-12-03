@@ -69,7 +69,9 @@ class FxCoreProcess(private val context: Context) {
         val env = FxEnvironment.build(
             socksPort, apiPort, creds, dns, context.cacheDir.absolutePath,
             systemDns, helloSplit, sessions, transport, relay,
-            upstreamProxy = OpenVpnUpstreamProcess.activeSocksAddress()
+            upstreamProxy = OpenVpnUpstreamProcess.activeSocksAddress(),
+            upstreamProxyUsername = OpenVpnUpstreamProcess.activeSocksUsername(),
+            upstreamProxyPassword = OpenVpnUpstreamProcess.activeSocksPassword()
         )
 
         val pb = ProcessBuilder(bin.absolutePath, "-data-dir", dataDir.absolutePath)

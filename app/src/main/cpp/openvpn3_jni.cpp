@@ -130,7 +130,8 @@ public:
         return stackFd_ >= 0 ? fcntl(stackFd_, F_DUPFD_CLOEXEC, 0) : -1;
     }
 
-    bool attach_packet_relay(int port) {
+    bool attach_packet_relay(int port, const std::string &token) {
+        if (token.size() != 32) return false;
         if (port < 1 || port > 65535) return false;
         if (relayRunning_.load()) return false;
         if (relayWorker_.joinable()) relayWorker_.join();
@@ -163,9 +164,13 @@ public:
 
         // Do not publish a usable upstream until the Rust packet listener has
         // accepted the peer and acknowledged the private IPC protocol.
-        const uint8_t hello[] = {0x00, 'M', 'S', 'O', 'V', 'P', 'N', '1'};
-        const uint8_t expectedAck[] = {0x00, 'M', 'S', 'A', 'C', 'K'};
-        if (send(udpFd, hello, sizeof(hello), 0) != static_cast<ssize_t>(sizeof(hello))) {
+        const uint8_t helloMagic[] = {0x00, 'M', 'S', 'O', 'V', 'P', 'N', '1'};
+        const uint8_t ackMagic[] = {0x00, 'M', 'S', 'A', 'C', 'K'};
+        std::vector<uint8_t> hello(token.begin(), token.end());
+        hello.insert(hello.end(), helloMagic, helloMagic + sizeof(helloMagic));
+        std::vector<uint8_t> expectedAck(token.begin(), token.end());
+        expectedAck.insert(expectedAck.end(), ackMagic, ackMagic + sizeof(ackMagic));
+        if (send(udpFd, hello.data(), hello.size(), 0) != static_cast<ssize_t>(hello.size())) {
             close(udpFd);
             close(packetFd);
             push("PACKET_RELAY_ERROR\tUDP hello send failed");
@@ -177,8 +182,8 @@ public:
         const int handshakeReady = poll(&handshake, 1, 2000);
         uint8_t ack[16]{};
         const ssize_t ackLength = handshakeReady > 0 ? recv(udpFd, ack, sizeof(ack), 0) : -1;
-        if (ackLength != static_cast<ssize_t>(sizeof(expectedAck)) ||
-            std::memcmp(ack, expectedAck, sizeof(expectedAck)) != 0) {
+        if (ackLength != static_cast<ssize_t>(expectedAck.size()) ||
+            std::memcmp(ack, expectedAck.data(), expectedAck.size()) != 0) {
             close(udpFd);
             close(packetFd);
             push("PACKET_RELAY_ERROR\tpacket listener handshake failed");
@@ -197,7 +202,7 @@ public:
         }
 
         relayRunning_.store(true);
-        relayWorker_ = std::thread([this, packetFd, udpFd]() {
+        relayWorker_ = std::thread([this, packetFd, udpFd, token]() {
             constexpr size_t MAX_QUEUED_PACKETS = 512;
             std::deque<std::vector<uint8_t>> toStack;
             std::deque<std::vector<uint8_t>> toOpenVpn;
@@ -223,7 +228,9 @@ public:
                     const ssize_t length = recv(packetFd, buffer, sizeof(buffer), 0);
                     if (length > 0) {
                         if (toStack.size() < MAX_QUEUED_PACKETS) {
-                            toStack.emplace_back(buffer, buffer + length);
+                            std::vector<uint8_t> framed(token.begin(), token.end());
+                            framed.insert(framed.end(), buffer, buffer + length);
+                            toStack.emplace_back(std::move(framed));
                         } else {
                             ++dropped;
                         }
@@ -235,9 +242,13 @@ public:
                 // Aether smoltcp -> OpenVPN.
                 if (fds[1].revents & POLLIN) {
                     const ssize_t length = recv(udpFd, buffer, sizeof(buffer), 0);
-                    if (length > 0 && ((buffer[0] >> 4) == 4 || (buffer[0] >> 4) == 6)) {
-                        if (toOpenVpn.size() < MAX_QUEUED_PACKETS) {
-                            toOpenVpn.emplace_back(buffer, buffer + length);
+                    if (length > static_cast<ssize_t>(token.size()) &&
+                        std::memcmp(buffer, token.data(), token.size()) == 0) {
+                        const uint8_t *packet = buffer + token.size();
+                        const size_t packetLength = static_cast<size_t>(length) - token.size();
+                        if (((packet[0] >> 4) == 4 || (packet[0] >> 4) == 6) &&
+                            toOpenVpn.size() < MAX_QUEUED_PACKETS) {
+                            toOpenVpn.emplace_back(packet, packet + packetLength);
                         } else {
                             ++dropped;
                         }
@@ -522,9 +533,14 @@ Java_com_madshield_app_core_OpenVpn3Native_nativeGetTunnelConfig(JNIEnv *env, jc
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_madshield_app_core_OpenVpn3Native_nativeAttachPacketRelay(JNIEnv *, jclass, jlong handle, jint port) {
+Java_com_madshield_app_core_OpenVpn3Native_nativeAttachPacketRelay(JNIEnv *env, jclass, jlong handle, jint port, jstring packetToken) {
     auto *session = from_handle(handle);
-    return session && session->attach_packet_relay(port) ? JNI_TRUE : JNI_FALSE;
+    if (!session || !packetToken) return JNI_FALSE;
+    const char *chars = env->GetStringUTFChars(packetToken, nullptr);
+    if (!chars) return JNI_FALSE;
+    const std::string token(chars);
+    env->ReleaseStringUTFChars(packetToken, chars);
+    return session->attach_packet_relay(port, token) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
