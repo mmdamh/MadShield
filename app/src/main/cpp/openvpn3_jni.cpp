@@ -19,7 +19,13 @@
 #include <openvpn/client/dns_options.hpp>
 
 #include <sys/socket.h>
+#include <sys/types.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <cstdint>
@@ -121,7 +127,109 @@ public:
 
     int packet_fd() {
         std::lock_guard<std::mutex> guard(tunMutex_);
-        return stackFd_ >= 0 ? dup(stackFd_) : -1;
+        return stackFd_ >= 0 ? fcntl(stackFd_, F_DUPFD_CLOEXEC, 0) : -1;
+    }
+
+    bool attach_packet_relay(int port) {
+        if (port < 1 || port > 65535) return false;
+        if (relayRunning_.load()) return false;
+        if (relayWorker_.joinable()) relayWorker_.join();
+
+        int packetFd = -1;
+        {
+            std::lock_guard<std::mutex> guard(tunMutex_);
+            if (stackFd_ < 0) return false;
+            packetFd = fcntl(stackFd_, F_DUPFD_CLOEXEC, 0);
+        }
+        if (packetFd < 0) return false;
+
+        relayRunning_.store(true);
+        relayWorker_ = std::thread([this, packetFd, port]() {
+            const int udpFd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+            if (udpFd < 0) {
+                close(packetFd);
+                relayRunning_.store(false);
+                push("PACKET_RELAY_ERROR\\tUDP socket creation failed");
+                return;
+            }
+
+            sockaddr_in remote{};
+            remote.sin_family = AF_INET;
+            remote.sin_port = htons(static_cast<uint16_t>(port));
+            remote.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (connect(udpFd, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) != 0) {
+                close(udpFd);
+                close(packetFd);
+                relayRunning_.store(false);
+                push("PACKET_RELAY_ERROR\\tUDP loopback connect failed");
+                return;
+            }
+
+            const uint8_t hello[] = {0x00, 'M', 'S', 'O', 'V', 'P', 'N', '1'};
+            (void)send(udpFd, hello, sizeof(hello), 0);
+
+            pollfd fds[2]{};
+            fds[0].fd = packetFd;
+            fds[0].events = POLLIN;
+            fds[1].fd = udpFd;
+            fds[1].events = POLLIN;
+            uint8_t buffer[65535];
+
+            while (relayRunning_.load()) {
+                const int ready = poll(fds, 2, 100);
+                if (ready < 0) {
+                    if (errno == EINTR) continue;
+                    break;
+                }
+                if (ready == 0) continue;
+
+                if (fds[0].revents & POLLIN) {
+                    const ssize_t length = recv(packetFd, buffer, sizeof(buffer), 0);
+                    if (length > 0) (void)send(udpFd, buffer, static_cast<size_t>(length), 0);
+                }
+                if (fds[1].revents & POLLIN) {
+                    const ssize_t length = recv(udpFd, buffer, sizeof(buffer), 0);
+                    if (length > 0 && ((buffer[0] >> 4) == 4 || (buffer[0] >> 4) == 6)) {
+                        (void)send(packetFd, buffer, static_cast<size_t>(length), 0);
+                    }
+                }
+                if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) break;
+                if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) break;
+            }
+
+            close(udpFd);
+            close(packetFd);
+            relayRunning_.store(false);
+            push("PACKET_RELAY_STOPPED");
+        });
+        push("PACKET_RELAY_STARTED");
+        return true;
+    }
+
+    void stop_packet_relay() {
+        relayRunning_.store(false);
+        if (relayWorker_.joinable()) relayWorker_.join();
+    }
+
+    std::string tunnel_config() {
+        std::lock_guard<std::mutex> guard(tunMutex_);
+        std::string ipv4, ipv6, gateway4, gateway6, dns;
+        for (const auto &address : addresses_) {
+            const std::string value = address.address + "/" + std::to_string(address.prefix);
+            if (address.ipv6) {
+                if (ipv6.empty()) { ipv6 = value; gateway6 = address.gateway; }
+            } else if (ipv4.empty()) {
+                ipv4 = value; gateway4 = address.gateway;
+            }
+        }
+        for (const auto &server : dnsServers_) {
+            if (!dns.empty()) dns += ",";
+            dns += server;
+        }
+        return "ipv4=" + ipv4 + ";ipv6=" + ipv6 + ";gateway4=" + gateway4 +
+               ";gateway6=" + gateway6 + ";mtu=" + std::to_string(mtu_) +
+               ";dns=" + dns + ";default4=" + (default4_ ? "1" : "0") +
+               ";default6=" + (default6_ ? "1" : "0");
     }
 
     std::string poll_event() {
@@ -133,6 +241,7 @@ public:
     }
 
     void shutdown() {
+        stop_packet_relay();
         stop();
         if (worker_.joinable()) worker_.join();
         close_stack_endpoint();
@@ -185,13 +294,39 @@ public:
     bool tun_builder_new() override { return true; }
     bool tun_builder_set_layer(int layer) override { return layer == 3; }
     bool tun_builder_set_remote_address(const std::string &, bool) override { return true; }
-    bool tun_builder_add_address(const std::string &, int, const std::string &, bool, bool) override { return true; }
+    bool tun_builder_add_address(const std::string &address, int prefix,
+                                 const std::string &gateway, bool ipv6, bool) override {
+        std::lock_guard<std::mutex> guard(tunMutex_);
+        addresses_.push_back({address, prefix, gateway, ipv6});
+        return true;
+    }
     bool tun_builder_set_route_metric_default(int) override { return true; }
-    bool tun_builder_reroute_gw(bool, bool, unsigned int) override { return true; }
+    bool tun_builder_reroute_gw(bool ipv4, bool ipv6, unsigned int) override {
+        std::lock_guard<std::mutex> guard(tunMutex_);
+        default4_ = default4_ || ipv4;
+        default6_ = default6_ || ipv6;
+        return true;
+    }
     bool tun_builder_add_route(const std::string &, int, int, bool) override { return true; }
     bool tun_builder_exclude_route(const std::string &, int, int, bool) override { return true; }
-    bool tun_builder_set_dns_options(const openvpn::DnsOptions &) override { return true; }
-    bool tun_builder_set_mtu(int mtu) override { return mtu >= 576 && mtu <= 9000; }
+    bool tun_builder_set_dns_options(const openvpn::DnsOptions &dns) override {
+        std::lock_guard<std::mutex> guard(tunMutex_);
+        dnsServers_.clear();
+        for (const auto &entry : dns.servers) {
+            for (const auto &address : entry.second.addresses) {
+                std::string value = address.address;
+                if (address.port != 0) value += ":" + std::to_string(address.port);
+                dnsServers_.push_back(std::move(value));
+            }
+        }
+        return true;
+    }
+    bool tun_builder_set_mtu(int mtu) override {
+        if (mtu < 576 || mtu > 9000) return false;
+        std::lock_guard<std::mutex> guard(tunMutex_);
+        mtu_ = mtu;
+        return true;
+    }
     bool tun_builder_set_session_name(const std::string &) override { return true; }
     bool tun_builder_add_proxy_bypass(const std::string &) override { return true; }
     bool tun_builder_set_proxy_auto_config_url(const std::string &) override { return false; }
@@ -220,7 +355,7 @@ public:
     }
 
     void tun_builder_establish_lite() override {}
-    void tun_builder_teardown(bool) override { close_stack_endpoint(); }
+    void tun_builder_teardown(bool) override { stop_packet_relay(); close_stack_endpoint(); }
 
 private:
     void push(std::string event) {
@@ -228,6 +363,13 @@ private:
         if (events_.size() >= 128) events_.pop_front();
         events_.push_back(std::move(event));
     }
+
+    struct TunnelAddress {
+        std::string address;
+        int prefix;
+        std::string gateway;
+        bool ipv6;
+    };
 
     void close_stack_endpoint() {
         std::lock_guard<std::mutex> guard(tunMutex_);
@@ -245,6 +387,13 @@ private:
     std::mutex tunMutex_;
     int openvpnFd_ = -1;
     int stackFd_ = -1;
+    std::vector<TunnelAddress> addresses_;
+    std::vector<std::string> dnsServers_;
+    int mtu_ = 1400;
+    bool default4_ = false;
+    bool default6_ = false;
+    std::atomic<bool> relayRunning_{false};
+    std::thread relayWorker_;
     std::mutex eventMutex_;
     std::deque<std::string> events_;
 };
@@ -290,6 +439,20 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_madshield_app_core_OpenVpn3Native_nativeGetPacketFd(JNIEnv *, jclass, jlong handle) {
     auto *session = from_handle(handle);
     return session ? session->packet_fd() : -1;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_madshield_app_core_OpenVpn3Native_nativeGetTunnelConfig(JNIEnv *env, jclass, jlong handle) {
+    auto *session = from_handle(handle);
+    if (!session) return nullptr;
+    const std::string value = session->tunnel_config();
+    return env->NewStringUTF(value.c_str());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_madshield_app_core_OpenVpn3Native_nativeAttachPacketRelay(JNIEnv *, jclass, jlong handle, jint port) {
+    auto *session = from_handle(handle);
+    return session && session->attach_packet_relay(port) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
