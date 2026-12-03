@@ -27,6 +27,16 @@ target_include_directories(madshield_openvpn PRIVATE
 target_link_libraries(madshield_openvpn madshield_openvpn_xkey log android)
 add_core_dependencies(madshield_openvpn)
 
+# OpenVPN's upstream CMake unconditionally links "pthread" on UNIX. Android
+# exposes pthread APIs from libc and ships no separate libpthread.so, so remove
+# only that raw library item for this Android target. The NDK's -pthread
+# compile/link option remains harmless and is retained.
+get_target_property(_madshield_openvpn_links madshield_openvpn LINK_LIBRARIES)
+list(REMOVE_ITEM _madshield_openvpn_links pthread)
+set_target_properties(madshield_openvpn PROPERTIES
+    LINK_LIBRARIES "${_madshield_openvpn_links}"
+)
+
 set_target_properties(madshield_openvpn PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED YES
