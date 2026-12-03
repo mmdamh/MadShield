@@ -1,6 +1,6 @@
-data class SavedOpenVpnProfile(val source: String, val username: String, val password: String)
-
 package com.madshield.app.core
+
+data class SavedOpenVpnProfile(val source: String, val username: String, val password: String)
 
 import android.content.Context
 import androidx.datastore.preferences.core.*
@@ -364,7 +364,8 @@ class SettingsStore(private val context: Context) {
 
     /** Returns the locally encrypted OpenVPN profile; null also covers an unavailable Keystore. */
     fun getOpenVpnProfile(): SavedOpenVpnProfile? = runCatching {
-        val source = encryptedPrefs.getString("openvpn_profile", null)?.takeIf { it.isNotBlank() } ?: return null
+        val source = encryptedPrefs.getString("openvpn_profile", null)?.takeIf { it.isNotBlank() }
+            ?: return@runCatching null
         SavedOpenVpnProfile(
             source = source,
             username = encryptedPrefs.getString("openvpn_username", "") ?: "",
