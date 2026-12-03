@@ -28,7 +28,11 @@ object OpenVpnProfileParser {
     private val forbiddenDirectives = setOf(
         "plugin", "management", "up", "down", "route-up", "route-pre-down",
         "ipchange", "client-connect", "client-disconnect", "learn-address",
-        "tls-verify", "auth-user-pass-verify", "script-security", "config", "include", "askpass", "pkcs12", "dh", "secret"
+        "tls-verify", "auth-user-pass-verify", "script-security", "config", "include", "askpass",
+        "pkcs12", "pkcs11-id", "pkcs11-providers", "external-pki", "management-external-key",
+        "management-external-cert", "static-challenge", "http-proxy", "socks-proxy",
+        "http-proxy-user-pass", "cryptoapicert", "engine", "providers", "route-noexec",
+        "dh", "secret"
     )
     private val inlineBlocks = setOf("ca", "cert", "key", "tls-auth", "tls-crypt", "extra-certs")
     private val supportedProtocols = setOf("udp", "udp4", "udp6", "tcp-client", "tcp4-client", "tcp6-client")

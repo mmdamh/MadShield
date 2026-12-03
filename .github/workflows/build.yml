@@ -508,7 +508,7 @@ jobs:
           retention-days: 1
 
   # Builds the official OpenVPN 3 client core and MadShield JNI packet endpoint for Android arm64.
-  # This is intentionally optional for APK assembly until the packet stack/dialer integration is complete.
+  # Required by the experimental OpenVPN underlay; APK assembly fails if this native core does not build.
   build-native-openvpn3:
     name: Build OpenVPN 3 Core (arm64-v8a)
     runs-on: ubuntu-24.04

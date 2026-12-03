@@ -13,7 +13,7 @@ add_library(madshield_openvpn_xkey STATIC
     ${CMAKE_SOURCE_DIR}/openvpn/openssl/xkey/xkey_helper.c
     ${CMAKE_SOURCE_DIR}/openvpn/openssl/xkey/xkey_provider.c
 )
-target_compile_definitions(madshield_openvpn_xkey INTERFACE ENABLE_EXTERNAL_PKI)
+target_compile_definitions(madshield_openvpn_xkey PUBLIC ENABLE_EXTERNAL_PKI)
 add_ssl_library(madshield_openvpn_xkey)
 
 add_library(madshield_openvpn SHARED
