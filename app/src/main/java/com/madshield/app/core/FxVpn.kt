@@ -144,9 +144,16 @@ enum class FxHelloSplit(val stored: String) {
     }
 }
 
-/** How the data reaches Mozilla's proxy: HTTP/2 over TCP (default) or HTTP/3 over QUIC (UDP). */
+/**
+ * How the data reaches Mozilla's proxy: HTTP/2 over TCP (default), HTTP/3 over QUIC (UDP), or HTTP/1.1 over TLS (a TLS
+ * connection of its own for every tunnel, so nothing is shared between them). The core falls back to HTTP/2 by itself when
+ * the server does not take HTTP/1.1.
+ */
 enum class FxTransport(val stored: String) {
-    H2("h2"), H3("h3");
+    H2("h2"), H3("h3"), H1("h1");
+
+    /** The same transport as the stability layer names it. */
+    val wire: WireTransport get() = when (this) { H3 -> WireTransport.H3; H1 -> WireTransport.H1; H2 -> WireTransport.H2 }
 
     companion object {
         val DEFAULT = H2
@@ -386,8 +393,45 @@ data class FxLocation(
     val name: String,
     val city: String,
     val recommended: Boolean,
-    val pingMs: Long
+    val pingMs: Long,
+    /** Why the last delay test did not reach this location (empty when it did, or when it was not tested). */
+    val pingError: String = ""
 )
+
+/** The locations with the time of the last delay test through the tunnel (0 = never tested). */
+data class FxLocationList(val items: List<FxLocation>, val pingedAtMs: Long)
+
+/**
+ * What the location list does with the delay the core measured. Nothing here measures anything: a test is one request the
+ * person starts, so nothing runs in the background and nothing is sent while the list is only being looked at.
+ */
+object FxPing {
+    /** A delay in four steps, for a colour that is never the only sign (the number is always written). */
+    enum class Grade { GOOD, FAIR, SLOW, NONE }
+
+    const val GOOD_MAX_MS = 150L
+    const val FAIR_MAX_MS = 350L
+
+    fun grade(ms: Long): Grade = when {
+        ms <= 0 -> Grade.NONE
+        ms <= GOOD_MAX_MS -> Grade.GOOD
+        ms <= FAIR_MAX_MS -> Grade.FAIR
+        else -> Grade.SLOW
+    }
+
+    fun anyMeasured(list: List<FxLocation>): Boolean = list.any { it.pingMs > 0 }
+
+    /**
+     * [byPing]: tested locations from the lowest delay up, then the ones without a delay in their given order. Otherwise
+     * the list as it is. The sort is stable, so equal delays keep the given order.
+     */
+    fun order(list: List<FxLocation>, byPing: Boolean): List<FxLocation> =
+        if (!byPing) list else list.sortedWith(compareBy<FxLocation> { if (it.pingMs > 0) 0 else 1 }.thenBy { if (it.pingMs > 0) it.pingMs else 0L })
+
+    /** Whole minutes since the test, or null when there was none (or the clock went back). */
+    fun ageMinutes(pingedAtMs: Long, nowMs: Long): Long? =
+        if (pingedAtMs <= 0 || nowMs < pingedAtMs) null else (nowMs - pingedAtMs) / 60_000L
+}
 
 /**
  * The flag of a two-letter country code as the pair of regional-indicator symbols every phone draws as a flag (no image
@@ -494,15 +538,23 @@ object FxJson {
         )
     }
 
-    fun locations(text: String): List<FxLocation>? {
+    fun locations(text: String): List<FxLocation>? = locationList(text)?.items
+
+    fun locationList(text: String): FxLocationList? {
         val root = MiniJson.parseObject(text) ?: return null
-        val list = root["locations"] as? List<*> ?: return emptyList()
-        return list.mapNotNull { item ->
+        val list = root["locations"] as? List<*> ?: return FxLocationList(emptyList(), 0L)
+        val items = list.mapNotNull { item ->
             val l = obj(item) ?: return@mapNotNull null
             val code = str(l, "code")
-            if (code.isEmpty()) null else FxLocation(code, str(l, "name").ifEmpty { code }, str(l, "city"), bool(l, "recommended"), num(l, "ping_ms"))
+            if (code.isEmpty()) null
+            else FxLocation(code, str(l, "name").ifEmpty { code }, str(l, "city"), bool(l, "recommended"), num(l, "ping_ms"), str(l, "ping_error"))
         }
+        return FxLocationList(items, instantMs(str(root, "pinged_at")))
     }
+
+    /** An RFC 3339 time (Go writes the zone of the machine: "Z" or an offset) as epoch milliseconds; 0 for nothing, for Go's zero time (year 1) and for anything unreadable. */
+    fun instantMs(text: String): Long =
+        if (text.isEmpty()) 0L else try { java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli().coerceAtLeast(0L) } catch (_: Exception) { 0L }
 
     fun test(text: String): FxTestResult? {
         val m = MiniJson.parseObject(text) ?: return null

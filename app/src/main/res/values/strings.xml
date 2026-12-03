@@ -661,7 +661,20 @@
     <string name="fx_speed_transport">Transport to Mozilla</string>
     <string name="fx_speed_h2">HTTP/2 (TCP)</string>
     <string name="fx_speed_h3">HTTP/3 (QUIC)</string>
-    <string name="fx_speed_sub">If the speed drops to a few KB/s while it still connects, your network may be slowing every connection down on its own. More parallel sessions spread your connections over several of them; HTTP/3 uses UDP instead of TCP, which some networks treat differently. Try one change at a time and test the speed; 1 and HTTP/2 stay the default because more sessions cost a little more battery.</string>
+    <string name="fx_speed_sub">If the speed drops to a few KB/s while it still connects, your network may be slowing every connection down on its own. More parallel sessions spread your connections over several of them; HTTP/3 uses UDP instead of TCP, which some networks treat differently; HTTP/1.1 opens a separate TLS connection for each tunnel, so nothing is shared (a little more battery, and if Mozilla does not accept it the app uses HTTP/2 by itself). Try one change at a time and test the speed; 1 and HTTP/2 stay the default because more sessions cost a little more battery.</string>
+    <string name="fx_speed_h1">HTTP/1.1 (TLS)</string>
+    <string name="fx_ping_ms">%1$d ms</string>
+    <string name="fx_ping_testing">Measuring every location through the tunnel…</string>
+    <string name="fx_ping_failed">The test did not finish: %1$s</string>
+    <string name="fx_ping_never">Not measured yet</string>
+    <string name="fx_ping_now">Measured just now</string>
+    <string name="fx_ping_ago">Measured %1$d min ago</string>
+    <string name="fx_ping_test">Measure</string>
+    <string name="fx_ping_again">Measure again</string>
+    <string name="fx_ping_none">No answer</string>
+    <string name="fx_sort_label">Order of the list</string>
+    <string name="fx_sort_name">Name</string>
+    <string name="fx_sort_ping">Lowest ping</string>
     <string name="fx_split_title">Split the TLS hello</string>
     <string name="fx_split_sub">If sign-in or connecting stops with “TLS handshake timeout”, a filter on your network is probably reading the server name. Splitting the first packet often gets past it, and Mozilla\'s servers receive the same bytes. It applies to sign-in and to the connection.</string>
     <string name="fx_split_sni">Split inside the name (recommended)</string>
@@ -830,4 +843,6 @@
     <string name="link_all">All links</string>
     <string name="link_search">Search links</string>
     <string name="link_no_match">No link matches.</string>
+    <string name="fx_location_fastest">Fastest</string>
+    <string name="fx_location_fastest_sub">Tests every location and uses the lowest ping each time you connect</string>
 </resources>

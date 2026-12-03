@@ -718,7 +718,7 @@ class EngineProcessManager(private val context: Context) {
     fun wireInUse(): WireTransport? {
         if (!foxyConnection) return null
         val t = FxTransportOverride.current() ?: FxTricks.transport(context)
-        return if (t == FxTransport.H3) WireTransport.H3 else WireTransport.H2
+        return t.wire
     }
 
     /**
@@ -727,7 +727,7 @@ class EngineProcessManager(private val context: Context) {
      */
     fun applyTransportAdvice(sup: StabilitySupervisor) {
         if (!foxyConnection) return
-        val user = if (FxTricks.transport(context) == FxTransport.H3) WireTransport.H3 else WireTransport.H2
+        val user = FxTricks.transport(context).wire
         val advice = sup.transportFor(user)
         FxTransportOverride.set(
             if (!advice.isFallback) null else if (advice.transport == WireTransport.H3) FxTransport.H3 else FxTransport.H2

@@ -96,6 +96,9 @@ fun FirefoxVpnScreen(onBack: () -> Unit) {
     var accounts by remember { mutableStateOf<List<FxAccount>>(emptyList()) }
     var status by remember { mutableStateOf<FxStatus?>(null) }
     var locations by remember { mutableStateOf<List<FxLocation>?>(null) }
+    var pingedAt by remember { mutableStateOf(0L) }
+    var testing by remember { mutableStateOf(false) }
+    var testError by remember { mutableStateOf<String?>(null) }
     var signIn by remember { mutableStateOf<FxSignIn?>(null) }
     var signInError by remember { mutableStateOf<String?>(null) }
     var webSignIn by remember { mutableStateOf(false) }
@@ -118,11 +121,11 @@ fun FirefoxVpnScreen(onBack: () -> Unit) {
             val c = ep.client()
             val acc = c.accounts()
             val st = c.status()
-            val locs = if (acc.isNotEmpty() && (withLocations || locations == null)) runCatching { c.locations() }.getOrNull() else null
+            val locs = if (acc.isNotEmpty() && (withLocations || locations == null)) runCatching { c.locationList() }.getOrNull() else null
             withContext(Dispatchers.Main) {
                 accounts = acc
                 status = st
-                if (acc.isEmpty()) locations = null else if (locs != null) locations = locs
+                if (acc.isEmpty()) locations = null else if (locs != null) { locations = locs.items; pingedAt = locs.pingedAtMs }
             }
         }
     }
@@ -177,11 +180,31 @@ fun FirefoxVpnScreen(onBack: () -> Unit) {
         }
     }
 
+    // One delay test of every location through the tunnel, started by a tap and nothing else: no timer, no background test.
+    fun testPings() {
+        if (testing) return
+        scope.launch {
+            testing = true; testError = null
+            try {
+                val list = withContext(Dispatchers.IO) { FxSession.ensure(ctx).client().let { it.pingLocations(); it.locationList() } }
+                locations = list.items; pingedAt = list.pingedAtMs
+            } catch (e: Exception) {
+                testError = e.message ?: e.javaClass.simpleName
+            } finally {
+                testing = false
+            }
+        }
+    }
+
     MadScreen(title = stringResource(R.string.fx_title), onBack = onBack) {
         // The place to exit from is the thing used most, so it comes first (once an account is signed in).
         if (inBuild && !loading && fatal == null && accounts.isNotEmpty()) {
             LocationGroup(
                 locations = locations,
+                pingedAt = pingedAt,
+                testing = testing,
+                testError = testError,
+                onTest = ::testPings,
                 selected = status?.selection ?: "",
                 busy = busy,
                 exitNow = status?.takeIf { it.exitCountry.isNotEmpty() }?.let {
@@ -454,9 +477,15 @@ private fun AccountGroup(account: FxAccount, status: FxStatus?, onRenew: () -> U
     }
 }
 
+/** The core's own value for "measure every location when connecting and use the lowest delay" (POST /api/location). */
+private const val FASTEST = "fastest"
+
 /** Shows the chosen location; a tap opens the list of every location with a search box. */
 @Composable
-private fun LocationGroup(locations: List<FxLocation>?, selected: String, busy: Boolean, exitNow: String?, onPick: (String) -> Unit) {
+private fun LocationGroup(
+    locations: List<FxLocation>?, pingedAt: Long, testing: Boolean, testError: String?, onTest: () -> Unit,
+    selected: String, busy: Boolean, exitNow: String?, onPick: (String) -> Unit
+) {
     var open by remember { mutableStateOf(false) }
     MadGroup(
         header = stringResource(R.string.fx_location),
@@ -467,17 +496,25 @@ private fun LocationGroup(locations: List<FxLocation>?, selected: String, busy: 
             locations.isEmpty() -> MadPad { Text(stringResource(R.string.fx_location_none), style = MaterialTheme.typography.bodyMedium, color = Mad.colors.inkSub) }
             else -> {
                 // "" (or the recommended entry) is the core's own choice
-                val current = locations.firstOrNull { l -> if (selected.isEmpty()) l.recommended else selected.equals(l.code, ignoreCase = true) }
+                val fastest = selected.equals(FASTEST, ignoreCase = true)
+                val current = if (fastest) null else locations.firstOrNull { l -> if (selected.isEmpty()) l.recommended else selected.equals(l.code, ignoreCase = true) }
                 MadRow(
-                    current?.let { it.name + if (it.city.isNotEmpty()) " · ${it.city}" else "" } ?: stringResource(R.string.fx_location_recommended),
-                    subtitle = if (current?.recommended == true) stringResource(R.string.fx_location_recommended) else null,
+                    if (fastest) stringResource(R.string.fx_location_fastest)
+                    else current?.let { it.name + if (it.city.isNotEmpty()) " · ${it.city}" else "" } ?: stringResource(R.string.fx_location_recommended),
+                    subtitle = when {
+                        fastest -> stringResource(R.string.fx_location_fastest_sub)
+                        else -> listOfNotNull(
+                            if (current?.recommended == true) stringResource(R.string.fx_location_recommended) else null,
+                            current?.pingMs?.takeIf { it > 0 }?.let { stringResource(R.string.fx_ping_ms, it) }
+                        ).joinToString(" · ").ifEmpty { null }
+                    },
                     value = stringResource(R.string.fx_location_change),
-                    leadingFlag = current?.let { flagEmoji(it.code) }.orEmpty().ifEmpty { "🌐" },
+                    leadingFlag = if (fastest) "⚡" else current?.let { flagEmoji(it.code) }.orEmpty().ifEmpty { "🌐" },
                     enabled = !busy, onClick = { open = true }
                 )
                 if (open) {
                     MadSheet(onDismiss = { open = false }, title = stringResource(R.string.fx_location_choose), fullHeight = true) {
-                        LocationSheet(locations, selected, onPick = { code -> open = false; onPick(code) })
+                        LocationSheet(locations, selected, pingedAt, testing, testError, onTest, onPick = { code -> open = false; onPick(code) })
                     }
                 }
             }
@@ -487,16 +524,51 @@ private fun LocationGroup(locations: List<FxLocation>?, selected: String, busy: 
 
 /** Every location as a list: flag, name, city, ping, and a check; the search box filters by name, city or code. */
 @Composable
-private fun LocationSheet(locations: List<FxLocation>, selected: String, onPick: (String) -> Unit) {
+private fun LocationSheet(
+    locations: List<FxLocation>, selected: String, pingedAt: Long, testing: Boolean, testError: String?,
+    onTest: () -> Unit, onPick: (String) -> Unit
+) {
     var query by remember { mutableStateOf("") }
-    val shown = remember(locations, query) { filterLocations(locations, query) }
+    var byPing by remember { mutableStateOf(false) }
+    val measured = remember(locations) { FxPing.anyMeasured(locations) }
+    val shown = remember(locations, query, byPing, measured) { FxPing.order(filterLocations(locations, query), byPing && measured) }
     val c = Mad.colors
     Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 16.dp)) {
         MadSearchField(query, { query = it }, stringResource(R.string.fx_location_search))
         Spacer(Modifier.size(10.dp))
+        PingBar(pingedAt, testing, testError, onTest)
+        if (measured) {
+            Spacer(Modifier.size(8.dp))
+            MadSegments(
+                options = listOf(MadSeg(false, stringResource(R.string.fx_sort_name)), MadSeg(true, stringResource(R.string.fx_sort_ping))),
+                selected = byPing, onSelect = { byPing = it }, label = stringResource(R.string.fx_sort_label)
+            )
+        }
+        Spacer(Modifier.size(10.dp))
+        val fastest = selected.equals(FASTEST, ignoreCase = true)
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            if (query.isBlank()) item(key = "fastest") {
+                // Next to "Recommended": the core measures every location through the tunnel when connecting and takes the lowest delay.
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .madClick({ onPick(FASTEST) }, role = Role.RadioButton)
+                        .semantics { this.selected = fastest }
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) { Text("⚡", style = MaterialTheme.typography.titleLarge) }
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.fx_location_fastest), style = MaterialTheme.typography.bodyLarge.followLayout(), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(stringResource(R.string.fx_location_fastest_sub), style = MaterialTheme.typography.bodySmall.followLayout(), color = c.inkSub)
+                    }
+                    Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                        if (fastest) Icon(Icons.Rounded.Check, null, tint = c.accent, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
             items(shown, key = { it.code + "/" + it.city }) { l ->
-                val isSel = if (selected.isEmpty()) l.recommended else selected.equals(l.code, ignoreCase = true)
+                val isSel = !fastest && if (selected.isEmpty()) l.recommended else selected.equals(l.code, ignoreCase = true)
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 52.dp)
                         .madClick({ onPick(if (l.recommended) "" else l.code) }, role = Role.RadioButton)
@@ -513,7 +585,7 @@ private fun LocationSheet(locations: List<FxLocation>, selected: String, onPick:
                         val sub = listOf(l.city, if (l.recommended) stringResource(R.string.fx_location_recommended) else "").filter { it.isNotEmpty() }.joinToString(" · ")
                         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall.followLayout(), color = c.inkSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (l.pingMs > 0) Text("${l.pingMs} ms", style = MaterialTheme.typography.labelMedium.tabular(), color = c.inkSub)
+                    PingText(l)
                     Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
                         if (isSel) Icon(Icons.Rounded.Check, null, tint = c.accent, modifier = Modifier.size(20.dp))
                     }
@@ -521,6 +593,52 @@ private fun LocationSheet(locations: List<FxLocation>, selected: String, onPick:
             }
             item(key = "end") { Spacer(Modifier.navigationBarsPadding().size(24.dp)) }
         }
+    }
+}
+
+/**
+ * The delay test: what was measured and when, and the one button that measures again. A test sends a few requests to every
+ * location, so it runs only when this is tapped; the sheet being open costs nothing.
+ */
+@Composable
+private fun PingBar(pingedAt: Long, testing: Boolean, testError: String?, onTest: () -> Unit) {
+    val c = Mad.colors
+    // read once per composition: the text changes when the test ends, not every minute
+    val age = remember(pingedAt, testing) { FxPing.ageMinutes(pingedAt, System.currentTimeMillis()) }
+    val status = when {
+        testing -> stringResource(R.string.fx_ping_testing)
+        testError != null -> stringResource(R.string.fx_ping_failed, testError)
+        age == null -> stringResource(R.string.fx_ping_never)
+        age < 1 -> stringResource(R.string.fx_ping_now)
+        else -> stringResource(R.string.fx_ping_ago, age.toInt())
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                status, style = MaterialTheme.typography.bodySmall.followLayout(),
+                color = if (testError != null && !testing) c.danger else c.inkSub,
+                modifier = Modifier.weight(1f).padding(end = 12.dp)
+            )
+            MadButton(
+                stringResource(if (age == null) R.string.fx_ping_test else R.string.fx_ping_again), onClick = onTest,
+                kind = MadButtonKind.Tinted, enabled = !testing, compact = true
+            )
+        }
+        if (testing) MadProgress(Modifier.fillMaxWidth().padding(top = 8.dp))
+    }
+}
+
+/** A location's delay: the number is always written; the colour only adds to it. Untested says nothing, unreachable says so. */
+@Composable
+private fun PingText(l: FxLocation) {
+    val c = Mad.colors
+    val style = MaterialTheme.typography.labelMedium.tabular()
+    when {
+        l.pingMs > 0 -> Text(
+            stringResource(R.string.fx_ping_ms, l.pingMs), style = style,
+            color = when (FxPing.grade(l.pingMs)) { FxPing.Grade.GOOD -> c.ok; FxPing.Grade.FAIR -> c.inkSub; else -> c.warn }
+        )
+        l.pingError.isNotEmpty() -> Text(stringResource(R.string.fx_ping_none), style = style, color = c.inkFaint)
     }
 }
 
@@ -545,20 +663,24 @@ private fun SpeedGroup(
     onSessions: (Int) -> Unit, onTransport: (FxTransport) -> Unit
 ) {
     MadGroup(header = stringResource(R.string.fx_speed_title), footer = footerWith(stringResource(R.string.fx_speed_sub), running)) {
-        MadPad {
-            Text(stringResource(R.string.fx_speed_sessions), style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink, modifier = Modifier.padding(bottom = 10.dp))
-            MadSegments(
-                options = (FxSessions.MIN..FxSessions.MAX).map { MadSeg(it, it.toString()) },
-                selected = sessions, onSelect = onSessions, label = stringResource(R.string.fx_speed_sessions)
-            )
+        // HTTP/1.1 makes a connection for every tunnel, so there is no session count to choose
+        if (transport != FxTransport.H1) {
+            MadPad {
+                Text(stringResource(R.string.fx_speed_sessions), style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink, modifier = Modifier.padding(bottom = 10.dp))
+                MadSegments(
+                    options = (FxSessions.MIN..FxSessions.MAX).map { MadSeg(it, it.toString()) },
+                    selected = sessions, onSelect = onSessions, label = stringResource(R.string.fx_speed_sessions)
+                )
+            }
+            MadDivider()
         }
-        MadDivider()
         MadPad {
             Text(stringResource(R.string.fx_speed_transport), style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink, modifier = Modifier.padding(bottom = 10.dp))
             MadSegments(
                 options = listOf(
                     MadSeg(FxTransport.H2, stringResource(R.string.fx_speed_h2)),
-                    MadSeg(FxTransport.H3, stringResource(R.string.fx_speed_h3))
+                    MadSeg(FxTransport.H3, stringResource(R.string.fx_speed_h3)),
+                    MadSeg(FxTransport.H1, stringResource(R.string.fx_speed_h1))
                 ),
                 selected = transport, onSelect = onTransport, label = stringResource(R.string.fx_speed_transport)
             )

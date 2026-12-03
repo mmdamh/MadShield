@@ -123,7 +123,16 @@ class FxClient(private val apiPort: Int, private val tokenFile: File) {
 
     fun removeAccount(id: String) { call("DELETE", "/api/accounts/" + enc(id)) }
 
-    fun locations(): List<FxLocation> = FxJson.locations(call("GET", "/api/locations", timeoutMs = 25_000)) ?: throw IOException("unreadable locations")
+    fun locations(): List<FxLocation> = locationList().items
+
+    /** The locations with what the last delay test measured (kept by the core, so this costs nothing on the network). */
+    fun locationList(): FxLocationList = FxJson.locationList(call("GET", "/api/locations", timeoutMs = 25_000)) ?: throw IOException("unreadable locations")
+
+    /**
+     * Measures the real delay of every location through the tunnel, once (the core keeps the result for [locationList]).
+     * Blocking, up to a minute. Only a person's tap calls this: nothing in the app schedules it.
+     */
+    fun pingLocations() { call("POST", "/api/locations/ping", json(), timeoutMs = 90_000) }
 
     /** "" = the recommended location, otherwise a country code from [locations]. */
     fun setLocation(country: String) { call("POST", "/api/location", json("country" to country)) }

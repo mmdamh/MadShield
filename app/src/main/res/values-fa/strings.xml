@@ -659,7 +659,20 @@
     <string name="fx_speed_transport">انتقال به Mozilla</string>
     <string name="fx_speed_h2">HTTP/2 (TCP)</string>
     <string name="fx_speed_h3">HTTP/3 (QUIC)</string>
-    <string name="fx_speed_sub">اگر اتصال برقرار است ولی سرعت به چند کیلوبایت افت کرده، شاید شبکه هر اتصال را جدا کُند می‌کند. session موازی بیشتر اتصال‌ها را بین چند session پخش می‌کند؛ HTTP/3 به جای TCP از UDP استفاده می‌کند که بعضی شبکه‌ها با آن فرق می‌گذارند. هر بار یک تغییر بده و سرعت را بسنج؛ پیش‌فرض ۱ و HTTP/2 است چون session بیشتر کمی باتری بیشتری می‌برد.</string>
+    <string name="fx_speed_sub">اگر اتصال برقرار است ولی سرعت به چند کیلوبایت افت کرده، شاید شبکه هر اتصال را جدا کُند می‌کند. session موازی بیشتر اتصال‌ها را بین چند session پخش می‌کند؛ HTTP/3 به جای TCP از UDP استفاده می‌کند که بعضی شبکه‌ها با آن فرق می‌گذارند؛ HTTP/1.1 برای هر تونل یک اتصال TLS جدا باز می‌کند و چیزی بین تونل‌ها مشترک نیست (کمی باتری بیشتر، و اگر Mozilla آن را نپذیرد خود برنامه به HTTP/2 برمی‌گردد). هر بار یک تغییر بده و سرعت را بسنج؛ پیش‌فرض ۱ و HTTP/2 است چون session بیشتر کمی باتری بیشتری می‌برد.</string>
+    <string name="fx_speed_h1">HTTP/1.1 (TLS)</string>
+    <string name="fx_ping_ms">%1$d ms</string>
+    <string name="fx_ping_testing">در حال سنجش همه‌ی لوکیشن‌ها از داخل تونل…</string>
+    <string name="fx_ping_failed">سنجش کامل نشد: %1$s</string>
+    <string name="fx_ping_never">هنوز سنجیده نشده</string>
+    <string name="fx_ping_now">همین الان سنجیده شد</string>
+    <string name="fx_ping_ago">%1$d دقیقه پیش سنجیده شد</string>
+    <string name="fx_ping_test">سنجش</string>
+    <string name="fx_ping_again">سنجش دوباره</string>
+    <string name="fx_ping_none">پاسخ نداد</string>
+    <string name="fx_sort_label">ترتیب لیست</string>
+    <string name="fx_sort_name">نام</string>
+    <string name="fx_sort_ping">کمترین پینگ</string>
     <string name="fx_split_title">شکستن بسته‌ی اول TLS</string>
     <string name="fx_split_sub">اگر ورود یا اتصال با «TLS handshake timeout» می‌ایستد، احتمالاً فیلتر شبکه نام سرور را می‌خواند. شکستن بسته‌ی اول اغلب از آن عبور می‌کند و سرورهای Mozilla همان بایت‌ها را می‌گیرند. هم برای ورود و هم برای اتصال اعمال می‌شود.</string>
     <string name="fx_split_sni">شکستن وسط نام (پیشنهادی)</string>
@@ -828,4 +841,6 @@
     <string name="link_all">همهٔ لینک‌ها</string>
     <string name="link_search">جست‌وجوی لینک</string>
     <string name="link_no_match">لینکی پیدا نشد.</string>
+    <string name="fx_location_fastest">سریع‌ترین</string>
+    <string name="fx_location_fastest_sub">هر بار که وصل می‌شوید همهٔ لوکیشن‌ها را تست و کم‌پینگ‌ترین را انتخاب می‌کند</string>
 </resources>

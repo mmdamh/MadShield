@@ -1987,7 +1987,37 @@ fun refusalBackoffTests() {
 // update28: Firefox VPN engine (pure parts: SOCKS5 login, environment, API models, connect policy)
 // ---------------------------------------------------------------------------------------------------
 
+fun fxPingTests() {
+    val json = """{"pinged_at":"2026-12-03T10:00:00Z","locations":[
+        {"code":"DE","name":"Germany","city":"Frankfurt","recommended":true,"ping_ms":180},
+        {"code":"NL","name":"Netherlands","city":"Amsterdam","recommended":false,"ping_ms":65},
+        {"code":"US","name":"United States","city":"","recommended":false,"ping_error":"timeout"},
+        {"code":"JP","name":"Japan","city":"Tokyo","recommended":false}]}"""
+    val list = FxJson.locationList(json)
+    check("ping: the list is read with its time of measurement", list != null && list.items.size == 4 && list.pingedAtMs == 1_796_292_000_000L)
+    check("ping: a delay and a failure are kept per location",
+        list!!.items[1].pingMs == 65L && list.items[2].pingMs == 0L && list.items[2].pingError == "timeout" && list.items[3].pingError.isEmpty())
+    check("ping: the old reader still gives the same locations", FxJson.locations(json)?.map { it.code } == listOf("DE", "NL", "US", "JP"))
+    check("ping: Go's zero time, nothing and garbage mean never measured",
+        FxJson.instantMs("0001-01-01T00:00:00Z") == 0L && FxJson.instantMs("") == 0L && FxJson.instantMs("yesterday") == 0L &&
+        FxJson.locationList("""{"locations":[]}""")!!.pingedAtMs == 0L)
+    check("ping: Go's fractional seconds are read", FxJson.instantMs("2026-12-03T10:00:00.123456789+00:00") == 1_796_292_000_123L)
+    check("ping: grades by step, and nothing for no delay",
+        FxPing.grade(0) == FxPing.Grade.NONE && FxPing.grade(1) == FxPing.Grade.GOOD && FxPing.grade(150) == FxPing.Grade.GOOD &&
+        FxPing.grade(151) == FxPing.Grade.FAIR && FxPing.grade(350) == FxPing.Grade.FAIR && FxPing.grade(351) == FxPing.Grade.SLOW)
+    val byPing = FxPing.order(list.items, true).map { it.code }
+    check("ping: by ping, the lowest delay first and the untested ones after, in their order", byPing == listOf("NL", "DE", "US", "JP"))
+    check("ping: by name leaves the list as it is", FxPing.order(list.items, false) === list.items)
+    check("ping: equal delays keep the given order",
+        FxPing.order(listOf(FxLocation("B", "B", "", false, 50), FxLocation("A", "A", "", false, 50)), true).map { it.code } == listOf("B", "A"))
+    check("ping: anything measured is seen", FxPing.anyMeasured(list.items) && !FxPing.anyMeasured(listOf(FxLocation("X", "X", "", false, 0, "timeout"))))
+    check("ping: the age is in whole minutes, and never negative or invented",
+        FxPing.ageMinutes(0, 5) == null && FxPing.ageMinutes(1_000, 500) == null && FxPing.ageMinutes(60_000, 60_000 + 59_999) == 0L &&
+        FxPing.ageMinutes(60_000, 60_000 + 180_000) == 3L)
+}
+
 fun fxTests() {
+    fxPingTests()
     fxSocksTests()
     fxModelTests()
     fxPolicyTests()
@@ -2540,6 +2570,11 @@ private fun fxSpeedTests() {
     check("fx speed: the choice reaches the core", fast["MFX_UPSTREAM_CONNS"] == "3" && fast["MFX_TRANSPORT"] == "h3")
     check("fx speed: sessions stay within 1 to 4", FxSessions.clean(0) == 1 && FxSessions.clean(9) == 4 && FxSessions.clean(null) == 1 && FxSessions.clean(2) == 2)
     check("fx speed: an unknown stored transport falls back to HTTP/2", FxTransport.fromStored("quic") == FxTransport.H2 && FxTransport.fromStored("h3") == FxTransport.H3)
+    val h1env = FxEnvironment.build(1823, 44827, creds, emptyList(), "/tmp", emptyList(), FxHelloSplit.DEFAULT, 1, FxTransport.H1)
+    check("fx speed: HTTP/1.1 is stored as h1, reaches the core, and is never the default",
+        FxTransport.H1.stored == "h1" && FxTransport.fromStored("h1") == FxTransport.H1 && h1env["MFX_TRANSPORT"] == "h1" && FxTransport.DEFAULT == FxTransport.H2)
+    check("fx speed: each transport is the stability layer's own",
+        FxTransport.H2.wire == WireTransport.H2 && FxTransport.H3.wire == WireTransport.H3 && FxTransport.H1.wire == WireTransport.H1)
     val host = fxCoreFile("cmd/madshield-fx/main.go") ?: ""
     check("fx speed: the entry point reads and bounds both", host.contains("MFX_UPSTREAM_CONNS") && host.contains("maxUpstreamConns") && host.contains("MFX_TRANSPORT") &&
         host.contains("v == \"h2\" || v == \"h3\""))
