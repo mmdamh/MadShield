@@ -316,13 +316,17 @@ public:
         for (const auto &entry : dns.servers) {
             for (const auto &address : entry.second.addresses) {
                 std::string value = address.address;
-                if (address.port != 0) value += ":" + std::to_string(address.port);
+                if (address.port != 0) {
+                    if (value.find(':') != std::string::npos) value = "[" + value + "]";
+                    value += ":" + std::to_string(address.port);
+                }
                 dnsServers_.push_back(std::move(value));
             }
         }
         return true;
     }
     bool tun_builder_set_mtu(int mtu) override {
+        if (mtu == 0) return true;
         if (mtu < 576 || mtu > 9000) return false;
         std::lock_guard<std::mutex> guard(tunMutex_);
         mtu_ = mtu;
