@@ -66,7 +66,8 @@ class FxCoreProcess(private val context: Context) {
         val sessions = FxTricks.sessions(context)
         val transport = FxTransportOverride.effective(FxTricks.transport(context))
         val relay = FxTricks.relay(context)
-        val env = FxEnvironment.build(socksPort, apiPort, creds, dns, context.cacheDir.absolutePath, systemDns, helloSplit, sessions, transport, relay)
+        val edgeScan = FxTricks.edgeScan(context)
+        val env = FxEnvironment.build(socksPort, apiPort, creds, dns, context.cacheDir.absolutePath, systemDns, helloSplit, sessions, transport, relay, edgeScan)
 
         val pb = ProcessBuilder(bin.absolutePath, "-data-dir", dataDir.absolutePath)
             .directory(dataDir)
@@ -78,7 +79,7 @@ class FxCoreProcess(private val context: Context) {
         // The non-secret part only: the login is never written anywhere.
         RingLogBuffer.append(
             "[fxvpn] starting ${bin.name} socks=127.0.0.1:$socksPort api=127.0.0.1:$apiPort dns=${env["MFX_DNS"] ?: "core default"} " +
-                "system-dns=${env["MFX_SYSTEM_DNS"]?.split(',')?.size ?: 0} hello-split=${helloSplit.stored} sessions=$sessions transport=${transport.stored}" +
+                "system-dns=${env["MFX_SYSTEM_DNS"]?.split(',')?.size ?: 0} hello-split=${helloSplit.stored} sessions=$sessions transport=${transport.stored} edge-scan=$edgeScan" +
                 (relay?.let { " guardian-relay=${FxRelay.hostOf(it)}" } ?: "") // the host only: the path may hold the relay's secret
         )
         synchronized(tail) { tail.clear() }
@@ -320,6 +321,16 @@ object FxTricks {
 
     fun setTransport(context: Context, v: FxTransport) {
         try { context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("transport", v.stored).apply() }
+        catch (_: Exception) { /* not saved: the default applies */ }
+    }
+
+    /** Whether the core may look, rarely and cheaply, for a faster address of Mozilla's proxy. On unless the user turned it off. */
+    fun edgeScan(context: Context): Boolean = try {
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("edge_scan", true)
+    } catch (_: Exception) { true }
+
+    fun setEdgeScan(context: Context, on: Boolean) {
+        try { context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean("edge_scan", on).apply() }
         catch (_: Exception) { /* not saved: the default applies */ }
     }
 

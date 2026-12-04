@@ -2018,6 +2018,7 @@ fun fxPingTests() {
 
 fun fxTests() {
     fxPingTests()
+    fxEdgeScanTests()
     fxSocksTests()
     fxModelTests()
     fxPolicyTests()
@@ -2058,6 +2059,17 @@ private fun liveApplyTests() {
             base.copy(protocol = Protocol.MASQUE_H2, privacyChain = PrivacyChain.PSIPHON, psiphonRegion = "DE").restartKey())
     check("reconnect: WARP-only knobs do not ask while Foxy runs",
         base.copy(engineKind = EngineKind.FIREFOX).restartKey() == base.copy(engineKind = EngineKind.FIREFOX, scanMode = "thorough", noizeProfile = "off").restartKey())
+}
+
+private fun fxEdgeScanTests() {
+    val r1 = FxCredentials("mfxabc", "0123456789abcdef0123456789abcdef")
+    check("fx edge scan: on by default and always said in the environment, \"0\" included",
+        FxEnvironment.build(1823, 40123, r1, emptyList(), "/c")["MFX_EDGE_SCAN"] == "1" &&
+        FxEnvironment.build(1823, 40123, r1, emptyList(), "/c", edgeScan = true)["MFX_EDGE_SCAN"] == "1" &&
+        FxEnvironment.build(1823, 40123, r1, emptyList(), "/c", edgeScan = false)["MFX_EDGE_SCAN"] == "0")
+    val daemon = fxCoreFile("internal/service/daemon.go") ?: ""
+    check("fx edge scan: the core's daemon scans only when MFX_EDGE_SCAN is 1",
+        daemon.contains("MFX_EDGE_SCAN") && daemon.contains("EnableUpstreamEdgeScan"))
 }
 
 private fun fxSplitTests() {

@@ -54,6 +54,7 @@ import com.madshield.app.ui.components.MadButtonKind
 import com.madshield.app.ui.components.MadChips
 import com.madshield.app.ui.components.MadDialog
 import com.madshield.app.ui.components.MadDivider
+import com.madshield.app.ui.components.MadSwitchRow
 import com.madshield.app.ui.components.MadGroup
 import com.madshield.app.ui.components.MadMore
 import com.madshield.app.ui.components.MadNotice
@@ -110,6 +111,7 @@ fun FirefoxVpnScreen(onBack: () -> Unit) {
     var split by remember { mutableStateOf(FxTricks.helloSplit(ctx)) }
     var sessions by remember { mutableStateOf(FxTricks.sessions(ctx)) }
     var transport by remember { mutableStateOf(FxTricks.transport(ctx)) }
+    var edgeScan by remember { mutableStateOf(FxTricks.edgeScan(ctx)) }
     var relayText by remember { mutableStateOf(FxTricks.relay(ctx).orEmpty()) }
     var relayBad by remember { mutableStateOf(false) }
 
@@ -236,9 +238,10 @@ fun FirefoxVpnScreen(onBack: () -> Unit) {
                 restartPageCore()
             }
             SpeedGroup(
-                sessions, transport, running = connectionRuns,
+                sessions, transport, edgeScan, running = connectionRuns,
                 onSessions = { n -> sessions = n; FxTricks.setSessions(ctx, n) },
-                onTransport = { v -> transport = v; FxTricks.setTransport(ctx, v) }
+                onTransport = { v -> transport = v; FxTricks.setTransport(ctx, v) },
+                onEdgeScan = { on -> edgeScan = on; FxTricks.setEdgeScan(ctx, on) }
             )
             RelayGroup(relayText, relayBad, running = connectionRuns, onText = { relayText = it; relayBad = false }) {
                 if (FxTricks.setRelay(ctx, relayText)) { relayText = FxTricks.relay(ctx).orEmpty(); relayBad = false; restartPageCore() }
@@ -659,8 +662,8 @@ private fun footerWith(sub: String, running: Boolean): String =
  */
 @Composable
 private fun SpeedGroup(
-    sessions: Int, transport: FxTransport, running: Boolean,
-    onSessions: (Int) -> Unit, onTransport: (FxTransport) -> Unit
+    sessions: Int, transport: FxTransport, edgeScan: Boolean, running: Boolean,
+    onSessions: (Int) -> Unit, onTransport: (FxTransport) -> Unit, onEdgeScan: (Boolean) -> Unit
 ) {
     MadGroup(header = stringResource(R.string.fx_speed_title), footer = footerWith(stringResource(R.string.fx_speed_sub), running)) {
         // HTTP/1.1 makes a connection for every tunnel, so there is no session count to choose
@@ -685,6 +688,11 @@ private fun SpeedGroup(
                 selected = transport, onSelect = onTransport, label = stringResource(R.string.fx_speed_transport)
             )
         }
+        MadDivider()
+        MadSwitchRow(
+            title = stringResource(R.string.fx_speed_edge), checked = edgeScan, onChange = onEdgeScan,
+            subtitle = stringResource(R.string.fx_speed_edge_sub)
+        )
     }
 }
 

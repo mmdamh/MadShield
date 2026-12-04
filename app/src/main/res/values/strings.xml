@@ -663,6 +663,8 @@
     <string name="fx_speed_h3">HTTP/3 (QUIC)</string>
     <string name="fx_speed_sub">If the speed drops to a few KB/s while it still connects, your network may be slowing every connection down on its own. More parallel sessions spread your connections over several of them; HTTP/3 uses UDP instead of TCP, which some networks treat differently; HTTP/1.1 opens a separate TLS connection for each tunnel, so nothing is shared (a little more battery, and if Mozilla does not accept it the app uses HTTP/2 by itself). Try one change at a time and test the speed; 1 and HTTP/2 stay the default because more sessions cost a little more battery.</string>
     <string name="fx_speed_h1">HTTP/1.1 (TLS)</string>
+    <string name="fx_speed_edge">Look for a faster server address</string>
+    <string name="fx_speed_edge_sub">At busy hours one route to Mozilla can be many times slower than another. Once per network the app tries a few dozen addresses of the same service, one short secure handshake each, and keeps the quickest; no data of yours goes to them. It costs almost no battery or data.</string>
     <string name="fx_ping_ms">%1$d ms</string>
     <string name="fx_ping_testing">Measuring every location through the tunnel…</string>
     <string name="fx_ping_failed">The test did not finish: %1$s</string>
