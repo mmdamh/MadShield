@@ -1,7 +1,9 @@
 package com.madshield.app.core
 
 /**
- * Turns a share link (`vless://`, `vmess://`, `trojan://`, `ss://`) into the matching sing-box OUTBOUND object.
+ * Turns a share link (`vless://`, `vmess://`, `trojan://`, `ss://`, `wireguard://`) into the matching sing-box OUTBOUND
+ * object (for WireGuard: the ENDPOINT object, see [SingBoxConfig]). A WireGuard `.conf` file's text is accepted too
+ * ([WireGuardConf]).
  * Pure Kotlin, no Android types, so every rule below is covered by tests that run without a phone.
  *
  * What it will NOT do, on purpose, is guess: anything sing-box cannot carry (XHTTP, mKCP, plugin-based
@@ -11,7 +13,9 @@ package com.madshield.app.core
  * [LinkParse.Ok.summary] contains no credential.
  */
 enum class LinkError {
-    EMPTY, SCHEME, MALFORMED, PORT, CREDENTIAL, XHTTP, TRANSPORT, SECURITY, METHOD, PLUGIN, ENCRYPTION
+    EMPTY, SCHEME, MALFORMED, PORT, CREDENTIAL, XHTTP, TRANSPORT, SECURITY, METHOD, PLUGIN, ENCRYPTION,
+    /** update55: a WireGuard key, address, MTU or reserved value is missing or not valid. */
+    WIREGUARD
 }
 
 sealed interface LinkParse {
@@ -19,6 +23,8 @@ sealed interface LinkParse {
      * @property outbound the sing-box outbound (type, server, server_port, credentials, tls, transport), WITHOUT
      *   tag or detour: [SingBoxConfig] adds those.
      * @property summary one line for the UI, never containing the credential, e.g. "VLESS · WebSocket + TLS · 203.0.113.7:443".
+     * @property dns WireGuard only: the DNS server named by the link (the `.conf` file's DNS line), an IP address, or null.
+     *   [SingBoxConfig] resolves names INSIDE the WireGuard tunnel with it.
      */
     data class Ok(
         val outbound: Map<String, Any?>,
@@ -26,7 +32,8 @@ sealed interface LinkParse {
         val server: String,
         val port: Int,
         val name: String,
-        val summary: String
+        val summary: String,
+        val dns: String? = null
     ) : LinkParse
 
     data class Err(val error: LinkError, val detail: String = "") : LinkParse
@@ -43,6 +50,7 @@ object ProxyLink {
     fun parse(raw: String): LinkParse {
         val text = raw.trim()
         if (text.isEmpty()) return LinkParse.Err(LinkError.EMPTY)
+        WireGuardConf.toUri(text)?.let { return parse(it) } // a pasted or imported .conf file
         val sep = text.indexOf("://")
         if (sep <= 0) return LinkParse.Err(LinkError.SCHEME)
         return try {
@@ -51,6 +59,7 @@ object ProxyLink {
                 "trojan" -> trojan(Url.parse(text, sep))
                 "vmess" -> vmess(text, sep)
                 "ss" -> shadowsocks(text, sep)
+                "wireguard", "wg" -> wireguard(text, sep)
                 else -> LinkParse.Err(LinkError.SCHEME, scheme)
             }
         } catch (e: LinkFailure) {
@@ -207,6 +216,105 @@ object ProxyLink {
             "type" to "shadowsocks", "server" to host, "server_port" to port, "method" to method, "password" to password
         )
         return LinkParse.Ok(out, "shadowsocks", host, port, name, "Shadowsocks · $method · ${Text.hostPort(host, port)}")
+    }
+
+    // ---------------------------------------------------------------------------------------------- wireguard
+
+    /**
+     * update55: the most a WireGuard tunnel inside the chain may use. The chain always runs OVER WARP, so every
+     * WireGuard packet travels inside a WARP packet (whose own inner MTU is 1280): 1200 leaves room for WireGuard's
+     * 60-80 bytes of headers. A larger MTU from the link (made for a direct connection) is lowered to this.
+     */
+    const val WG_CHAIN_MTU = 1200
+    const val WG_KEEPALIVE = 25
+    val WG_ALLOWED_IPS = listOf("0.0.0.0/0", "::/0")
+
+    /**
+     * `wireguard://<private key>@host:port?publickey=...&address=10.2.0.2/32,fd00::2/128&presharedkey=...&mtu=...
+     * &reserved=1,2,3&keepalive=25&dns=10.2.0.1#name`. There is no official standard: the names used by the common
+     * clients are accepted too (`private_key`/`privatekey` in the query, `public_key`, `ip`, `psk`, ...).
+     * Parsed by hand, not with [Url]: a key is base64 and may hold an unencoded '/', '+' or '='.
+     */
+    private fun wireguard(text: String, sep: Int): LinkParse {
+        var rest = text.substring(sep + 3)
+        var fragment = ""
+        rest.indexOf('#').let { if (it >= 0) { fragment = Text.decode(rest.substring(it + 1)); rest = rest.substring(0, it) } }
+        var query = emptyMap<String, String>()
+        rest.indexOf('?').let { if (it >= 0) { query = Url.parseQuery(rest.substring(it + 1)); rest = rest.substring(0, it) } }
+        val q = query.entries.associate { it.key.lowercase().replace("_", "").replace("-", "") to it.value.trim() }
+        fun param(vararg names: String) = names.firstNotNullOfOrNull { q[it]?.takeIf { v -> v.isNotEmpty() } } ?: ""
+
+        val at = rest.lastIndexOf('@')
+        val userinfo = if (at >= 0) Text.decode(rest.substring(0, at)) else ""
+        val (host, portOrNull) = Url.splitHostPort((if (at >= 0) rest.substring(at + 1) else rest).trimEnd('/'))
+        if (host.isEmpty()) throw LinkFailure(LinkError.MALFORMED, "missing server")
+        val port = portOrNull?.takeIf { it in 1..65535 } ?: throw LinkFailure(LinkError.PORT)
+
+        val privateKey = wgKey(userinfo.ifEmpty { param("privatekey", "secretkey") }, "private key")
+            ?: throw LinkFailure(LinkError.WIREGUARD, "missing private key")
+        val publicKey = wgKey(param("publickey", "peerpublickey", "pbk"), "public key")
+            ?: throw LinkFailure(LinkError.WIREGUARD, "missing public key")
+        val preShared = wgKey(param("presharedkey", "psk"), "pre-shared key")
+
+        val addresses = param("address", "ip", "localaddress").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            .map { wgPrefix(it) ?: throw LinkFailure(LinkError.WIREGUARD, "the address $it is not valid") }
+        if (addresses.isEmpty()) throw LinkFailure(LinkError.WIREGUARD, "missing address")
+
+        val mtuRaw = param("mtu")
+        val mtu = if (mtuRaw.isEmpty()) WG_CHAIN_MTU else {
+            val m = mtuRaw.toIntOrNull()?.takeIf { it in 576..65535 } ?: throw LinkFailure(LinkError.WIREGUARD, "the MTU $mtuRaw is not valid")
+            minOf(m, WG_CHAIN_MTU)
+        }
+        val keepRaw = param("keepalive", "persistentkeepalive", "persistentkeepaliveinterval")
+        val keepalive = if (keepRaw.isEmpty()) WG_KEEPALIVE
+            else keepRaw.toIntOrNull()?.takeIf { it in 0..65535 } ?: throw LinkFailure(LinkError.WIREGUARD, "the keepalive $keepRaw is not valid")
+        val reservedRaw = param("reserved")
+        val reserved = if (reservedRaw.isEmpty()) null else wgReserved(reservedRaw)
+            ?: throw LinkFailure(LinkError.WIREGUARD, "reserved must be three numbers 0-255")
+        // Only an IP address: a name would itself need a resolver. A broken DNS value does not fail the link.
+        val dns = param("dns").split(',').map { it.trim() }.firstOrNull { wgPrefix(it)?.let { p -> p.substringBefore('/') == it } == true }
+
+        val peer = linkedMapOf<String, Any?>("address" to host, "port" to port, "public_key" to publicKey)
+        if (preShared != null) peer["pre_shared_key"] = preShared
+        peer["allowed_ips"] = WG_ALLOWED_IPS
+        if (keepalive > 0) peer["persistent_keepalive_interval"] = keepalive
+        if (reserved != null) peer["reserved"] = reserved
+        val out = linkedMapOf<String, Any?>(
+            "type" to "wireguard", "address" to addresses, "private_key" to privateKey, "mtu" to mtu, "peers" to listOf(peer)
+        )
+        return LinkParse.Ok(out, "wireguard", host, port, fragment, "WireGuard · MTU $mtu · ${Text.hostPort(host, port)}", dns)
+    }
+
+    /** A WireGuard key as sing-box reads it (standard, padded base64 of 32 bytes); null when [raw] is empty. */
+    private fun wgKey(raw: String, what: String): String? {
+        if (raw.isEmpty()) return null
+        val bytes = Base64Lite.decode(raw)?.takeIf { it.size == 32 } ?: throw LinkFailure(LinkError.WIREGUARD, "the $what is not valid")
+        return java.util.Base64.getEncoder().encodeToString(bytes)
+    }
+
+    /** "10.2.0.2" -> "10.2.0.2/32", "fd00::2/128" as is; null when it is not an IP address with a valid prefix. */
+    internal fun wgPrefix(raw: String): String? {
+        val slash = raw.indexOf('/')
+        val ip = (if (slash >= 0) raw.substring(0, slash) else raw).trim().removePrefix("[").removeSuffix("]")
+        val v6 = ip.contains(':')
+        if (v6) {
+            if (!Regex("^[0-9a-fA-F:.]+$").matches(ip) || ip.count { it == ':' } < 2) return null
+            // A literal: InetAddress parses it without any lookup (the regex above lets no name through).
+            if (runCatching { java.net.InetAddress.getByName(ip) }.getOrNull() !is java.net.Inet6Address) return null
+        } else {
+            val parts = ip.split('.')
+            if (parts.size != 4 || parts.any { p -> p.isEmpty() || p.length > 3 || p.any { !it.isDigit() } || p.toInt() > 255 }) return null
+        }
+        val max = if (v6) 128 else 32
+        val prefix = if (slash >= 0) raw.substring(slash + 1).trim().toIntOrNull()?.takeIf { it in 0..max } ?: return null else max
+        return "$ip/$prefix"
+    }
+
+    /** "1,2,3" (or the same three bytes as base64) -> [1, 2, 3]. */
+    private fun wgReserved(raw: String): List<Int>? {
+        val nums = raw.split(',').map { it.trim() }
+        if (nums.size == 3 && nums.all { n -> n.toIntOrNull()?.let { it in 0..255 } == true }) return nums.map { it.toInt() }
+        return Base64Lite.decode(raw)?.takeIf { it.size == 3 }?.map { it.toInt() and 0xff }
     }
 
     // ------------------------------------------------------------------------------------- tls and transport

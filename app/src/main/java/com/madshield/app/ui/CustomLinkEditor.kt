@@ -1,6 +1,10 @@
 package com.madshield.app.ui
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +26,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
@@ -63,6 +68,7 @@ import com.madshield.app.core.LinkProfiles
 import com.madshield.app.core.LinkSwapState
 import com.madshield.app.core.ProxyLink
 import com.madshield.app.core.SettingsStore
+import com.madshield.app.core.WireGuardConf
 import com.madshield.app.ui.components.MadButton
 import com.madshield.app.ui.components.MadButtonKind
 import com.madshield.app.ui.components.MadDialog
@@ -166,6 +172,16 @@ fun CustomLinkEditor() {
         }
     }
 
+    // update55: a WireGuard .conf file (any type: providers give .conf, .txt or no extension). Read off the main thread,
+    // never logged (it holds the private key); the file's name names the profile.
+    val confPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val read = withContext(Dispatchers.IO) { readConf(appContext, uri) }
+            if (read == null) message = ctx.getString(R.string.link_conf_unreadable)
+            else addLink(read.first, read.second)
+        }
+    }
+
     Column(Modifier.fillMaxWidth()) {
         if (!loaded) {
             Spacer(Modifier.height(72.dp))
@@ -211,6 +227,12 @@ fun CustomLinkEditor() {
                         modifier = Modifier.weight(1f), kind = MadButtonKind.Tinted, icon = Icons.Rounded.Add, compact = true
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                MadButton(
+                    stringResource(R.string.link_import_conf),
+                    onClick = { message = null; confPicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(), kind = MadButtonKind.Plain, icon = Icons.Rounded.FileOpen, compact = true
+                )
                 val status: String? = when {
                     storeFailed -> stringResource(R.string.link_keystore_fail)
                     message != null -> message
@@ -383,7 +405,7 @@ private fun AddLinkSheet(book: LinkProfileBook, onPasteText: () -> String, onSav
     var show by remember { mutableStateOf(false) }
 
     val parsed = remember(link) { if (link.isBlank()) null else ProxyLink.parse(link) }
-    val duplicate = remember(link, book) { book.profiles.firstOrNull { it.link == link.trim() } }
+    val duplicate = remember(link, book) { LinkProfiles.normalize(link).let { n -> book.profiles.firstOrNull { it.link == n } } }
     val full = book.profiles.size >= LinkProfiles.MAX_PROFILES
     val canSave = parsed is LinkParse.Ok && duplicate == null && !full
 
@@ -392,7 +414,8 @@ private fun AddLinkSheet(book: LinkProfileBook, onPasteText: () -> String, onSav
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         MadTextField(
-            value = link, onChange = { link = it },
+            // A pasted WireGuard .conf file becomes its one-line link at once (the field is one line).
+            value = link, onChange = { link = if (WireGuardConf.looksLike(it)) LinkProfiles.normalize(it) else it },
             label = stringResource(R.string.link_label), mono = true, ltrText = true,
             visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
             error = parsed is LinkParse.Err,
@@ -406,7 +429,7 @@ private fun AddLinkSheet(book: LinkProfileBook, onPasteText: () -> String, onSav
         )
         MadButton(
             stringResource(R.string.link_paste),
-            onClick = { onPasteText().takeIf { it.isNotEmpty() }?.let { link = it } },
+            onClick = { onPasteText().takeIf { it.isNotEmpty() }?.let { link = LinkProfiles.normalize(it) } },
             kind = MadButtonKind.Tinted, icon = Icons.Rounded.ContentPaste, compact = true
         )
         MadTextField(
@@ -440,7 +463,31 @@ private fun linkErrorText(ctx: Context, e: LinkParse.Err): String {
             LinkError.METHOD -> R.string.link_err_method
             LinkError.PLUGIN -> R.string.link_err_plugin
             LinkError.ENCRYPTION -> R.string.link_err_encryption
+            LinkError.WIREGUARD -> R.string.link_err_wireguard
         }
     )
     return if (e.detail.isNotEmpty()) "$base (${e.detail})" else base
+}
+
+/** update55: the text of a picked WireGuard file and a profile name from its file name; null when it cannot be read. */
+private const val MAX_CONF_BYTES = 64 * 1024
+
+private fun readConf(ctx: Context, uri: Uri): Pair<String, String>? = runCatching {
+    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(MAX_CONF_BYTES + 1) } ?: return null
+    if (bytes.size > MAX_CONF_BYTES) return null
+    val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    }.orEmpty().substringBeforeLast('.').removeSuffix("_conf").removeSuffix(".conf")
+    String(bytes, Charsets.UTF_8).removePrefix("\uFEFF") to name
+}.getOrNull()
+
+private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(8 * 1024)
+    while (out.size() < max) {
+        val n = read(buf, 0, minOf(buf.size, max - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
 }

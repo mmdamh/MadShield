@@ -8,7 +8,7 @@ package com.madshield.app.core
  * Shape (the same idea as Psiphon on top of WARP):
  *
  *   apps -> [front] -> 127.0.0.1:<listenPort> (sing-box SOCKS inbound)
- *        -> "proxy" outbound (your VLESS / VMess / Trojan / Shadowsocks server)
+ *        -> "proxy" outbound (your VLESS / VMess / Trojan / Shadowsocks server; for WireGuard an ENDPOINT, update55)
  *             dialled THROUGH the "warp" outbound = the Aether core's own SOCKS on 127.0.0.1:<corePort>
  *        -> WARP tunnel -> your server -> internet
  *
@@ -18,7 +18,8 @@ package com.madshield.app.core
  *    the tunnel too.
  *  - `certificate.store = mozilla` uses the root list built into sing-box. A plain Linux Go binary does not know
  *    where Android keeps its roots, and without this every TLS server would fail verification.
- *  - No DNS, no TUN, no rules: sing-box here is only a protocol converter. Routing rules and DoH stay in the app.
+ *  - No TUN, no rules: sing-box here is only a protocol converter. Routing rules and DoH stay in the app. No DNS
+ *    either, except for WireGuard, which must resolve names itself (see wireGuardDns).
  *  - The configuration is given to sing-box on STDIN (`run -c stdin`): the link's credential is never written to disk.
  */
 object SingBoxConfig {
@@ -26,29 +27,69 @@ object SingBoxConfig {
     const val WARP_TAG = "warp"
     const val LISTEN_HOST = "127.0.0.1"
 
+    /** update55, WireGuard only: the DNS servers (see wireGuardDns). */
+    const val DNS_TUNNEL_TAG = "dns-tunnel"
+    const val DNS_WARP_TAG = "dns-warp"
+    /** Used inside the WireGuard tunnel when the link names no DNS server. */
+    const val WG_DEFAULT_DNS = "1.1.1.1"
+
+    fun isWireGuard(link: LinkParse.Ok): Boolean = link.outbound["type"] == "wireguard"
+
     fun build(link: LinkParse.Ok, corePort: Int, listenPort: Int, logLevel: String = "warn"): String {
         require(corePort in 1..65535 && listenPort in 1..65535) { "bad port" }
+        val wireGuard = isWireGuard(link)
         val proxy = linkedMapOf<String, Any?>("type" to link.outbound["type"], "tag" to PROXY_TAG)
         for ((k, v) in link.outbound) if (k != "type") proxy[k] = v
         proxy["detour"] = WARP_TAG
 
+        // A server NAME in a WireGuard link is looked up through WARP too, never by this phone's own resolver.
+        if (wireGuard) proxy["domain_resolver"] = DNS_WARP_TAG
+        val warp = linkedMapOf<String, Any?>(
+            "type" to "socks", "tag" to WARP_TAG, "server" to LISTEN_HOST, "server_port" to corePort, "version" to "5"
+        )
+
         val root = linkedMapOf<String, Any?>(
             "log" to linkedMapOf("level" to logLevel, "timestamp" to false),
-            "certificate" to linkedMapOf("store" to "mozilla"),
-            "inbounds" to listOf(
-                linkedMapOf<String, Any?>(
-                    "type" to "socks", "tag" to "in", "listen" to LISTEN_HOST, "listen_port" to listenPort
-                )
-            ),
-            "outbounds" to listOf(
-                proxy,
-                linkedMapOf<String, Any?>(
-                    "type" to "socks", "tag" to WARP_TAG, "server" to LISTEN_HOST, "server_port" to corePort, "version" to "5"
-                )
-            ),
-            "route" to linkedMapOf("final" to PROXY_TAG)
+            "certificate" to linkedMapOf("store" to "mozilla")
         )
+        if (wireGuard) root["dns"] = wireGuardDns(link)
+        root["inbounds"] = listOf(
+            linkedMapOf<String, Any?>(
+                "type" to "socks", "tag" to "in", "listen" to LISTEN_HOST, "listen_port" to listenPort
+            )
+        )
+        // sing-box 1.13+ has no WireGuard OUTBOUND: WireGuard is an endpoint, and an endpoint can be route.final.
+        if (wireGuard) {
+            root["endpoints"] = listOf(proxy)
+            root["outbounds"] = listOf(warp)
+        } else {
+            root["outbounds"] = listOf(proxy, warp)
+        }
+        root["route"] = linkedMapOf("final" to PROXY_TAG)
         return MiniJson.write(root) + "\n"
+    }
+
+    /**
+     * update55. Unlike every other protocol here, sing-box's WireGuard endpoint looks a site's name up ITSELF
+     * (protocol/wireguard/endpoint.go DialContext) before it sends anything into the tunnel. With no `dns` section
+     * that lookup would use the system resolver, outside every tunnel: a DNS leak. So:
+     *  - [DNS_TUNNEL_TAG] (the default): the link's DNS server (the .conf DNS line) or 1.1.1.1, asked INSIDE the
+     *    WireGuard tunnel, so the WireGuard provider resolves, as with its own app.
+     *  - [DNS_WARP_TAG]: only for the WireGuard server's own name, when the link has a name instead of an IP. It
+     *    cannot be asked inside the tunnel it is needed to open, so it goes through WARP (TCP via the core's SOCKS).
+     * IPv4 only when the tunnel has no IPv6 address: an AAAA answer could not be reached through it anyway.
+     */
+    private fun wireGuardDns(link: LinkParse.Ok): Map<String, Any?> {
+        val hasV6 = (link.outbound["address"] as? List<*>).orEmpty().any { it.toString().contains(':') }
+        val server = link.dns?.takeIf { hasV6 || !it.contains(':') } ?: WG_DEFAULT_DNS
+        return linkedMapOf(
+            "servers" to listOf(
+                linkedMapOf<String, Any?>("type" to "udp", "tag" to DNS_TUNNEL_TAG, "server" to server, "detour" to PROXY_TAG),
+                linkedMapOf<String, Any?>("type" to "tcp", "tag" to DNS_WARP_TAG, "server" to WG_DEFAULT_DNS, "detour" to WARP_TAG)
+            ),
+            "final" to DNS_TUNNEL_TAG,
+            "strategy" to if (hasV6) "prefer_ipv4" else "ipv4_only"
+        )
     }
 }
 
@@ -58,7 +99,7 @@ object LinkMessages {
         val d = if (e.detail.isNotEmpty()) " (${e.detail})" else ""
         return when (e.error) {
             LinkError.EMPTY -> "Paste a link first."
-            LinkError.SCHEME -> "This kind of link is not supported$d. Supported: vless://, vmess://, trojan://, ss://."
+            LinkError.SCHEME -> "This kind of link is not supported$d. Supported: vless://, vmess://, trojan://, ss://, wireguard:// and WireGuard .conf files."
             LinkError.MALFORMED -> "The link is damaged$d."
             LinkError.PORT -> "The link has no valid port."
             LinkError.CREDENTIAL -> "The link has no valid user id or password$d."
@@ -68,6 +109,7 @@ object LinkMessages {
             LinkError.METHOD -> "This cipher is not supported$d."
             LinkError.PLUGIN -> "Shadowsocks plugins are not supported$d."
             LinkError.ENCRYPTION -> "VLESS encryption other than none is not supported$d."
+            LinkError.WIREGUARD -> "The WireGuard settings are not complete or not valid$d."
         }
     }
 }

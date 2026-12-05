@@ -1,0 +1,78 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": false
+  },
+  "certificate": {
+    "store": "mozilla"
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "dns-tunnel",
+        "server": "1.1.1.1",
+        "detour": "proxy"
+      },
+      {
+        "type": "tcp",
+        "tag": "dns-warp",
+        "server": "1.1.1.1",
+        "detour": "warp"
+      }
+    ],
+    "final": "dns-tunnel",
+    "strategy": "prefer_ipv4"
+  },
+  "inbounds": [
+    {
+      "type": "socks",
+      "tag": "in",
+      "listen": "127.0.0.1",
+      "listen_port": 1824
+    }
+  ],
+  "endpoints": [
+    {
+      "type": "wireguard",
+      "tag": "proxy",
+      "address": [
+        "10.0.0.2/32",
+        "fd00::2/128"
+      ],
+      "private_key": "+/v7Fh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o=",
+      "mtu": 1200,
+      "peers": [
+        {
+          "address": "2001:db8::9",
+          "port": 51820,
+          "public_key": "+/v7Fx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Ns=",
+          "pre_shared_key": "+/v7GB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+          "allowed_ips": [
+            "0.0.0.0/0",
+            "::/0"
+          ],
+          "reserved": [
+            1,
+            2,
+            3
+          ]
+        }
+      ],
+      "detour": "warp",
+      "domain_resolver": "dns-warp"
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "socks",
+      "tag": "warp",
+      "server": "127.0.0.1",
+      "server_port": 1823,
+      "version": "5"
+    }
+  ],
+  "route": {
+    "final": "proxy"
+  }
+}

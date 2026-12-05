@@ -227,9 +227,10 @@ jobs:
             staged/${{ matrix.abi }}/libpsiphon.so
           retention-days: 1
 
-  # The official sing-box core, for the "custom link" privacy chain (vless / vmess / trojan / shadowsocks links).
+  # The official sing-box core, for the "custom link" privacy chain (vless / vmess / trojan / shadowsocks / wireguard links).
   # Built from the exact commit in native/singbox.pin (v1.14.3) with only the features the app uses
-  # (uTLS fingerprints; no TUN, no QUIC, no gVisor). The build is allowed to fail WITHOUT blocking the APK:
+  # (uTLS fingerprints; WireGuard with its userspace gVisor stack, update55, because the chain has no TUN of its own;
+  # no TUN, no QUIC). The build is allowed to fail WITHOUT blocking the APK:
   # build-apk simply ships without libsingbox.so and the app then says the custom chain is not in this build.
   build-native-singbox:
     name: Build sing-box (${{ matrix.abi }})
@@ -288,7 +289,7 @@ jobs:
         run: |
           set -e
           go build -v -trimpath -o "$GITHUB_WORKSPACE/sing-box-out" \
-            -tags "with_utls,badlinkname,tfogo_checklinkname0" \
+            -tags "with_utls,with_wireguard,with_gvisor,badlinkname,tfogo_checklinkname0" \
             -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION}' $(cat release/LDFLAGS) -s -w -buildid=" \
             ./cmd/sing-box
           ls -l "$GITHUB_WORKSPACE/sing-box-out"
@@ -470,6 +471,8 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test ./cmd/madshield-fx
           # the CAPTCHA renewal: its state machine, and a compile check of the core packages it touches
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -vet=off -run TestMadShieldReauth ./internal/service
+          # the idle keepalive (POST /api/idle): its interval rules and the wake when the phone stops being idle
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -vet=off -run 'TestKeepAlive|TestIdleKeepAlive' ./internal/proxy
           go build -v -trimpath -o "$GITHUB_WORKSPACE/fxvpn-out" -ldflags "-s -w -buildid=" ./cmd/madshield-fx
           ls -l "$GITHUB_WORKSPACE/fxvpn-out"
 
@@ -535,7 +538,7 @@ jobs:
         run: |
           set -e
           go build -trimpath -o "$GITHUB_WORKSPACE/sb" \
-            -tags "with_utls,badlinkname,tfogo_checklinkname0" \
+            -tags "with_utls,with_wireguard,with_gvisor,badlinkname,tfogo_checklinkname0" \
             -ldflags "$(cat release/LDFLAGS) -s -w -buildid=" ./cmd/sing-box
           "$GITHUB_WORKSPACE/sb" version | head -3
 

@@ -229,7 +229,7 @@
     <string name="link_need">یک لینک بچسبانید و ذخیره کنید، وگرنه این چین شروع نمی‌شود.</string>
     <string name="link_keystore_fail">ذخیرهٔ لینک ممکن نشد: حافظهٔ امن (Keystore) این گوشی کار نمی‌کند.</string>
     <string name="link_err_empty">اول یک لینک بچسبانید.</string>
-    <string name="link_err_scheme">این نوع لینک پشتیبانی نمی‌شود. پشتیبانی‌شده: vless://‎ vmess://‎ trojan://‎ ss://‎</string>
+    <string name="link_err_scheme">این نوع لینک پشتیبانی نمی‌شود. پشتیبانی‌شده: vless://‎ vmess://‎ trojan://‎ ss://‎ wireguard://‎ و فایل ‎.conf‎ وایرگارد</string>
     <string name="link_err_malformed">لینک خراب است.</string>
     <string name="link_err_port">لینک پورت معتبر ندارد.</string>
     <string name="link_err_credential">لینک شناسه یا رمز معتبر ندارد.</string>
@@ -239,6 +239,7 @@
     <string name="link_err_method">این رمزنگاری پشتیبانی نمی‌شود.</string>
     <string name="link_err_plugin">افزونهٔ Shadowsocks پشتیبانی نمی‌شود.</string>
     <string name="link_err_encryption">رمزنگاری VLESS غیر از none پشتیبانی نمی‌شود.</string>
+    <string name="link_err_wireguard">تنظیمات WireGuard کامل یا معتبر نیست.</string>
     <string name="state_chain_broken">لینک اختصاصی شما ترافیکی عبور نمی‌دهد</string>
     <string name="state_no_endpoint">به هیچ endpoint وارپ نمی‌شود وصل شد. موتور متوقف شد و با فاصلهٔ فزاینده دوباره تلاش می‌کند.</string>
     <string name="notif_no_network">در انتظار شبکه…</string>
@@ -387,6 +388,8 @@
     <string name="link_full">حداکثر %1$d لینک می‌توانید ذخیره کنید. اول یکی را حذف کنید.</string>
     <string name="link_pick">روی یک لینک بزنید تا استفاده شود، وگرنه این چین شروع نمی‌شود.</string>
     <string name="link_clipboard_empty">چیزی برای چسباندن نیست. اول یک لینک کپی کنید.</string>
+    <string name="link_import_conf">وارد کردن فایل WireGuard ‏(.conf)</string>
+    <string name="link_conf_unreadable">فایل خوانده نشد.</string>
     <string name="link_delete_title">«%1$s» حذف شود؟</string>
     <string name="link_delete_body">لینک از این گوشی پاک می‌شود و برگشت‌پذیر نیست.</string>
     <string name="link_unusable">این لینک دیگر قابل استفاده نیست</string>
@@ -427,6 +430,8 @@
     <string name="diag_sec_udp">UDP</string>
     <string name="diag_sec_stability">پایداری اتصال</string>
     <string name="diag_stability_note">شمارش رویدادهای واقعی همین اتصال (بررسی‌ها، ترمیم‌ها، راه‌اندازی مجدد). این‌ها مقدار مصرف انرژی نیستند. چیزی ذخیره یا ارسال نمی‌شود.</string>
+    <string name="diag_sec_runtime">حافظه و runtime هسته‌ی Foxy</string>
+    <string name="diag_runtime_note">اعداد runtime زبان Go در هسته‌ی Foxy که همین الان اجراست؛ فقط یک بار هنگام باز شدن این صفحه خوانده می‌شوند. نشان می‌دهند حافظه یا goroutineها در یک اتصال طولانی بالا می‌روند یا نه. چیزی ذخیره یا ارسال نمی‌شود.</string>
     <string name="diag_stability_none">اتصالی در حال اجرا نیست، پس هنوز چیزی برای نمایش وجود ندارد.</string>
     <string name="diag_udp_setting">پشتیبانی UDP</string>
     <string name="diag_udp_enabled">فعال</string>
@@ -655,11 +660,11 @@
     <string name="fx_engine_missing">این بیلد موتور Foxy ندارد.</string>
     <string name="fx_vpn_running_note">اتصالی همین حالا از هسته‌ی Foxy استفاده می‌کند؛ این صفحه با همان کار می‌کند.</string>
     <string name="fx_speed_title">سرعت</string>
-    <string name="fx_speed_sessions">تعداد session موازی به Mozilla</string>
+    <string name="fx_speed_sessions">session به Mozilla (دومی یدک است)</string>
     <string name="fx_speed_transport">انتقال به Mozilla</string>
     <string name="fx_speed_h2">HTTP/2 (TCP)</string>
     <string name="fx_speed_h3">HTTP/3 (QUIC)</string>
-    <string name="fx_speed_sub">اگر اتصال برقرار است ولی سرعت به چند کیلوبایت افت کرده، شاید شبکه هر اتصال را جدا کُند می‌کند. session موازی بیشتر اتصال‌ها را بین چند session پخش می‌کند؛ HTTP/3 به جای TCP از UDP استفاده می‌کند که بعضی شبکه‌ها با آن فرق می‌گذارند؛ HTTP/1.1 برای هر تونل یک اتصال TLS جدا باز می‌کند و چیزی بین تونل‌ها مشترک نیست (کمی باتری بیشتر، و اگر Mozilla آن را نپذیرد خود برنامه به HTTP/2 برمی‌گردد). هر بار یک تغییر بده و سرعت را بسنج؛ پیش‌فرض ۱ و HTTP/2 است چون session بیشتر کمی باتری بیشتری می‌برد.</string>
+    <string name="fx_speed_sub">اگر اتصال برقرار است ولی سرعت به چند کیلوبایت افت کرده، شاید شبکه هر اتصال را جدا کُند می‌کند. session دوم یدک است: اگر اولی قطع شود فوراً جایش را می‌گیرد و اتصال‌هایی را که در اولی جا نمی‌شوند می‌برد، ولی یک اتصال را سریع‌تر نمی‌کند (همه‌ی برنامه‌های گوشی یک کلاینت حساب می‌شوند و یک session را با هم شریک‌اند)؛ HTTP/3 به جای TCP از UDP استفاده می‌کند که بعضی شبکه‌ها با آن فرق می‌گذارند؛ HTTP/1.1 برای هر تونل یک اتصال TLS جدا باز می‌کند و چیزی بین تونل‌ها مشترک نیست (کمی باتری بیشتر، و اگر Mozilla آن را نپذیرد خود برنامه به HTTP/2 برمی‌گردد). هر بار یک تغییر بده و سرعت را بسنج؛ پیش‌فرض ۱ و HTTP/2 است چون session دوم اتصال خودش را زنده نگه می‌دارد و کمی باتری می‌برد.</string>
     <string name="fx_speed_h1">HTTP/1.1 (TLS)</string>
     <string name="fx_speed_edge">جستجوی آدرس سریع‌تر برای سرور</string>
     <string name="fx_speed_edge_sub">در ساعت‌های شلوغ ممکن است یک مسیر به Mozilla چند برابر کندتر از مسیر دیگر باشد. برنامه برای هر شبکه یک بار چند ده آدرس از همان سرویس را با یک دست‌دادن امن کوتاه می‌سنجد و سریع‌ترین را نگه می‌دارد؛ هیچ داده‌ای از شما به آن‌ها نمی‌رود. تقریباً باتری و اینترنت مصرف نمی‌کند.</string>

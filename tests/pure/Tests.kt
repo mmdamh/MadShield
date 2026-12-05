@@ -1145,6 +1145,69 @@ fun routeFrontTests() {
         check("base64 helper: both alphabets, with and without padding", Base64Lite.decode("aGk=")!!.toString(Charsets.UTF_8) == "hi" && Base64Lite.decode("aGk")!!.toString(Charsets.UTF_8) == "hi" &&
             Base64Lite.decode("_-8")!!.size == 2 && Base64Lite.decode("a") == null && Base64Lite.decode("a$") == null)
 
+        // WireGuard (update55): only as the custom chain's server, over WARP. SYNTHETIC keys only, never a real file's.
+        fun key(seed: Int) = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { if (it < 3) 0xFB.toByte() else (it * 7 + seed).toByte() })
+        val wgPriv = key(1); val wgPub = key(2); val wgPsk = key(3)
+        fun pe(x: String) = java.net.URLEncoder.encode(x, "UTF-8")
+        check("wg test keys hold the characters a link must survive", wgPriv.contains('+') && wgPriv.contains('/') && wgPriv.endsWith("="))
+        val wg1 = ok("wireguard://${pe(wgPriv)}@203.0.113.9:51820?publickey=${pe(wgPub)}&address=10.2.0.2%2F32&dns=10.2.0.1#wg%20test")
+        val wg1Peer = m((wg1.outbound["peers"] as List<*>)[0])
+        check("wg: endpoint fields", wg1.protocol == "wireguard" && wg1.outbound["type"] == "wireguard" && wg1.outbound["address"] == listOf("10.2.0.2/32") &&
+            wg1.outbound["private_key"] == wgPriv && wg1.outbound["mtu"] == ProxyLink.WG_CHAIN_MTU && wg1.server == "203.0.113.9" && wg1.port == 51820 && wg1.name == "wg test")
+        check("wg: peer fields, everything through the tunnel, keepalive 25 by default", wg1Peer["address"] == "203.0.113.9" && wg1Peer["port"] == 51820 &&
+            wg1Peer["public_key"] == wgPub && wg1Peer["allowed_ips"] == listOf("0.0.0.0/0", "::/0") && wg1Peer["persistent_keepalive_interval"] == 25 &&
+            wg1Peer["pre_shared_key"] == null && wg1Peer["reserved"] == null)
+        check("wg: dns kept apart from the endpoint, summary has no key", wg1.dns == "10.2.0.1" && wg1.outbound["dns"] == null &&
+            !wg1.summary.contains(wgPriv) && !wg1.summary.contains(wgPub) && wg1.summary.contains("203.0.113.9:51820"))
+        val wg2 = ok("wireguard://$wgPriv@[2001:db8::9]:51820/?public_key=$wgPub&ip=10.0.0.2,fd00::2&mtu=1420&reserved=1,2,3&psk=$wgPsk&keepalive=0")
+        val wg2Peer = m((wg2.outbound["peers"] as List<*>)[0])
+        check("wg: raw keys with + / =, other parameter names, IPv6 server", wg2.outbound["private_key"] == wgPriv && wg2Peer["public_key"] == wgPub &&
+            wg2Peer["pre_shared_key"] == wgPsk && wg2.server == "2001:db8::9" && wg2.outbound["address"] == listOf("10.0.0.2/32", "fd00::2/128"))
+        check("wg: a direct-connection MTU is lowered for the WARP chain, reserved kept, keepalive 0 = off",
+            wg2.outbound["mtu"] == ProxyLink.WG_CHAIN_MTU && wg2Peer["reserved"] == listOf(1, 2, 3) && wg2Peer["persistent_keepalive_interval"] == null && wg2.dns == null)
+        val urlSafe = wgPriv.replace('+', '-').replace('/', '_').trimEnd('=')
+        check("wg: url-safe unpadded keys become the standard form, wg:// works, a lower MTU is kept",
+            ok("wg://$urlSafe@h.example.com:2408?publickey=$wgPub&address=172.16.0.2&mtu=1100&reserved=AQID").let {
+                it.outbound["private_key"] == wgPriv && it.outbound["mtu"] == 1100 && it.outbound["address"] == listOf("172.16.0.2/32") &&
+                    m((it.outbound["peers"] as List<*>)[0])["reserved"] == listOf(1, 2, 3) })
+        check("wg: private key in the query instead", ok("wireguard://h.example.com:2408?privatekey=${pe(wgPriv)}&publickey=${pe(wgPub)}&address=10.0.0.2").outbound["private_key"] == wgPriv)
+        val wgBase = "@h.example.com:51820?publickey=${pe(wgPub)}&address=10.0.0.2"
+        check("wg: refusals", err("wireguard://h.example.com:51820?publickey=${pe(wgPub)}&address=10.0.0.2") == LinkError.WIREGUARD &&
+            err("wireguard://${pe(wgPriv)}@h.example.com:51820?address=10.0.0.2") == LinkError.WIREGUARD &&
+            err("wireguard://YWJj$wgBase") == LinkError.WIREGUARD &&
+            err("wireguard://${pe(wgPriv)}@h.example.com:51820?publickey=${pe(wgPub)}") == LinkError.WIREGUARD &&
+            err("wireguard://${pe(wgPriv)}${wgBase}0.300") == LinkError.WIREGUARD &&
+            err("wireguard://${pe(wgPriv)}@h.example.com:51820?publickey=${pe(wgPub)}&address=host.example") == LinkError.WIREGUARD &&
+            err("wireguard://${pe(wgPriv)}${wgBase}&reserved=1,2") == LinkError.WIREGUARD &&
+            err("wireguard://${pe(wgPriv)}${wgBase}&mtu=abc") == LinkError.WIREGUARD &&
+            err("wireguard://${pe(wgPriv)}${wgBase}/33") == LinkError.WIREGUARD &&
+            err("wireguard://${pe(wgPriv)}@h.example.com?publickey=${pe(wgPub)}&address=10.0.0.2") == LinkError.PORT &&
+            err("wireguard://${pe(wgPriv)}@:51820?publickey=${pe(wgPub)}&address=10.0.0.2") == LinkError.MALFORMED)
+        check("wg: address helper", ProxyLink.wgPrefix("10.2.0.2") == "10.2.0.2/32" && ProxyLink.wgPrefix("fd00::2") == "fd00::2/128" &&
+            ProxyLink.wgPrefix("10.0.0.0/8") == "10.0.0.0/8" && ProxyLink.wgPrefix("fd00::/129") == null && ProxyLink.wgPrefix("1.2.3") == null &&
+            ProxyLink.wgPrefix("::") == "::/128" && ProxyLink.wgPrefix("abc::xyz") == null)
+
+        // a .conf file, written the way providers write them (comments, a commented-out alternative, CRLF, no final newline)
+        val conf = "[Interface]\r\n# Bouncing = 1\r\nPrivateKey = $wgPriv\r\nAddress = 10.2.0.2/32, fd00::2/128\r\nAddress = 10.2.0.3\r\n" +
+            "DNS = 10.2.0.1\r\n\r\n[Peer]\r\n# XX-TEST#1\r\nPublicKey = $wgPub   # inline comment\r\nPresharedKey = $wgPsk\r\n" +
+            "AllowedIPs = 0.0.0.0/0, ::/0\r\n# Endpoint = 198.51.100.1:51820\r\nEndpoint = 203.0.113.9:51820\r\n\r\nPersistentKeepalive = 15"
+        val confUri = WireGuardConf.toUri(conf)!!
+        val wgConf = ok(confUri)
+        val wgConfPeer = m((wgConf.outbound["peers"] as List<*>)[0])
+        check("wg conf: one link line, every setting carried", WireGuardConf.looksLike(conf) && confUri.startsWith("wireguard://") && !confUri.contains('\n') &&
+            wgConf.outbound["private_key"] == wgPriv && wgConfPeer["public_key"] == wgPub && wgConfPeer["pre_shared_key"] == wgPsk &&
+            wgConf.outbound["address"] == listOf("10.2.0.2/32", "fd00::2/128", "10.2.0.3/32") && wgConfPeer["persistent_keepalive_interval"] == 15 &&
+            wg1.server == wgConf.server && wgConf.port == 51820 && wgConf.dns == "10.2.0.1")
+        check("wg conf: named after the peer comment, a settings comment is not a name", wgConf.name == "XX-TEST#1" &&
+            ok(WireGuardConf.toUri(conf, "my file")!!).name == "my file")
+        check("wg conf: parse takes the file text directly", (ProxyLink.parse("\n  $conf  \n") as? LinkParse.Ok)?.outbound == wgConf.outbound)
+        check("wg conf: not a conf -> null; no endpoint -> refused with a reason", WireGuardConf.toUri("wireguard://x@h:1") == null && WireGuardConf.toUri("just text") == null &&
+            err("[Interface]\nPrivateKey = $wgPriv\nAddress = 10.0.0.2\n[Peer]\nPublicKey = $wgPub\n") == LinkError.MALFORMED)
+        val wgAdded = LinkProfiles.add(LinkProfileBook(), conf, "", makeId = { "w1" }) as LinkAdd.Added
+        check("wg conf: saved as its one-line link, named, and the same file again is a duplicate",
+            wgAdded.profile.link == confUri && wgAdded.profile.name == "XX-TEST#1" && LinkProfiles.normalize(conf) == confUri &&
+                LinkProfiles.add(wgAdded.book, conf) is LinkAdd.Duplicate && LinkProfiles.add(wgAdded.book, confUri) is LinkAdd.Duplicate)
+
         // the configuration
         val cfg = MiniJson.parseObject(SingBoxConfig.build(v1, corePort = 1823, listenPort = 1824))!!
         val outs = cfg["outbounds"] as List<*>
@@ -1155,12 +1218,30 @@ fun routeFrontTests() {
         check("config: no dns, tun, rules, file output", cfg["dns"] == null && cfg["experimental"] == null && m(cfg["log"])["output"] == null && cfg["inbounds"].toString().contains("tun").not())
         check("config: bad ports are refused", runCatching { SingBoxConfig.build(v1, 0, 1824) }.isFailure && runCatching { SingBoxConfig.build(v1, 1823, 70000) }.isFailure)
 
+        // the WireGuard configuration (update55)
+        val wgCfg = MiniJson.parseObject(SingBoxConfig.build(wg1, corePort = 1823, listenPort = 1824))!!
+        val wgEp = m((wgCfg["endpoints"] as List<*>)[0])
+        val wgDns = m(wgCfg["dns"])
+        val wgServers = (wgDns["servers"] as List<*>).map { m(it) }
+        check("wg config: an ENDPOINT through warp (sing-box has no WireGuard outbound), never a listen port",
+            wgEp["type"] == "wireguard" && wgEp["tag"] == "proxy" && wgEp["detour"] == "warp" && wgEp["listen_port"] == null &&
+                (wgCfg["outbounds"] as List<*>).map { m(it)["tag"] } == listOf("warp") && m(wgCfg["route"])["final"] == "proxy")
+        check("wg config: no DNS leak - sites resolved inside the tunnel, the server's own name via WARP",
+            wgDns["final"] == "dns-tunnel" && wgEp["domain_resolver"] == "dns-warp" &&
+                wgServers[0].let { it["tag"] == "dns-tunnel" && it["server"] == "10.2.0.1" && it["detour"] == "proxy" && it["type"] == "udp" } &&
+                wgServers[1].let { it["tag"] == "dns-warp" && it["server"] == "1.1.1.1" && it["detour"] == "warp" && it["type"] == "tcp" } &&
+                wgServers.none { it["detour"] == null })
+        check("wg config: IPv4 only without an IPv6 address, prefer IPv4 with one", wgDns["strategy"] == "ipv4_only" &&
+            m(MiniJson.parseObject(SingBoxConfig.build(wg2, 1823, 1824))!!["dns"]).let { it["strategy"] == "prefer_ipv4" && m((it["servers"] as List<*>)[0])["server"] == "1.1.1.1" })
+        check("wg config: an IPv6 DNS server is not used by an IPv4-only tunnel",
+            m((m(MiniJson.parseObject(SingBoxConfig.build(wg1.copy(dns = "fd00::1"), 1823, 1824))!!["dns"])["servers"] as List<*>)[0])["server"] == "1.1.1.1")
+
         // golden files: what the builder writes is exactly what CI hands to the real `sing-box check`
         val root = System.getenv("MADSHIELD_ROOT") ?: "."
         val goldenDir = java.io.File(root, "tests/pure/golden")
         val goldens = linkedMapOf(
             "vless-ws-tls.json" to v1, "vless-reality.json" to v2, "vless-grpc.json" to v3, "ss.json" to s1,
-            "trojan-ws.json" to t1, "vmess-ws.json" to vm1
+            "trojan-ws.json" to t1, "vmess-ws.json" to vm1, "wireguard.json" to wg1, "wireguard-v6.json" to wg2
         )
         for ((name, link) in goldens) {
             val text = SingBoxConfig.build(link, corePort = 1823, listenPort = 1824)
@@ -2578,9 +2659,15 @@ private fun fxSpeedTests() {
     val env = FxEnvironment.build(1823, 44827, creds, emptyList(), "/tmp", emptyList(), FxHelloSplit.DEFAULT)
     check("fx speed: one session and HTTP/2 are said by default (the core keeps them in a file)",
         env["MFX_UPSTREAM_CONNS"] == "1" && env["MFX_TRANSPORT"] == "h2")
-    val fast = FxEnvironment.build(1823, 44827, creds, emptyList(), "/tmp", emptyList(), FxHelloSplit.DEFAULT, 3, FxTransport.H3)
-    check("fx speed: the choice reaches the core", fast["MFX_UPSTREAM_CONNS"] == "3" && fast["MFX_TRANSPORT"] == "h3")
-    check("fx speed: sessions stay within 1 to 4", FxSessions.clean(0) == 1 && FxSessions.clean(9) == 4 && FxSessions.clean(null) == 1 && FxSessions.clean(2) == 2)
+    val fast = FxEnvironment.build(1823, 44827, creds, emptyList(), "/tmp", emptyList(), FxHelloSplit.DEFAULT, 2, FxTransport.H3)
+    check("fx speed: the choice reaches the core", fast["MFX_UPSTREAM_CONNS"] == "2" && fast["MFX_TRANSPORT"] == "h3")
+    check("fx speed: sessions stay within 1 to 2 (a stored 3 or 4 becomes 2)", FxSessions.clean(0) == 1 && FxSessions.clean(9) == 2 && FxSessions.clean(4) == 2 && FxSessions.clean(null) == 1 && FxSessions.clean(2) == 2)
+    check("fx idle: the idle keepalive interval reaches the core", env["MFX_IDLE_KEEPALIVE_SECS"] == "25")
+    val rt = FxJson.runtimeLines("""{"goroutines":42,"heap_inuse":10485760,"heap_sys":20971520,"sys":31457280,"num_gc":7,"pause_total_ns":2500000,"gc_cpu_fraction":0.0012,"max_procs":2,"memory_limit":201326592,"keepalive_idle":true}""")
+    check("fx runtime: the core's numbers become readable lines",
+        rt.size == 9 && rt[0] == "Goroutines: 42" && rt[1] == "Heap in use: 10.0 MiB" && rt[4] == "GC pauses in total: 2.5 ms" &&
+            rt[7] == "Memory limit: 192.0 MiB" && rt[8] == "Idle keepalive: on (phone idle)")
+    check("fx runtime: anything else gives no lines", FxJson.runtimeLines("{\"state\":{}}").isEmpty() && FxJson.runtimeLines("nope").isEmpty())
     check("fx speed: an unknown stored transport falls back to HTTP/2", FxTransport.fromStored("quic") == FxTransport.H2 && FxTransport.fromStored("h3") == FxTransport.H3)
     val h1env = FxEnvironment.build(1823, 44827, creds, emptyList(), "/tmp", emptyList(), FxHelloSplit.DEFAULT, 1, FxTransport.H1)
     check("fx speed: HTTP/1.1 is stored as h1, reaches the core, and is never the default",

@@ -42,6 +42,9 @@ object DiagnosticsHub {
     /** What the stability layer did in this connection (real counts, last failure, stage times); null hook = no service runs. */
     @Volatile var stabilityReport: (() -> List<String>)? = null
 
+    /** The Foxy core's Go runtime numbers (raw JSON of GET /api/runtime), null when no Foxy connection runs. Blocking, short. */
+    @Volatile var foxyRuntime: (() -> String?)? = null
+
     fun recordExit(reason: String, tail: List<String>) {
         _lastExit.value = LastExit(
             System.currentTimeMillis(),

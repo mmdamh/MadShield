@@ -69,6 +69,8 @@ object FxVpn {
     const val TOKEN_FILE = "local-api.token"
     const val GO_MAX_PROCS = "2"
     const val GO_MEMORY_LIMIT = "192MiB"
+    /** The idle PING interval of the core's sessions: below the minute after which some networks drop a quiet connection. */
+    const val IDLE_KEEPALIVE_SECS = "25"
 
     /** Monthly data of one account (Mozilla's own limit; the real figure comes from the account's quota). */
     const val FREE_QUOTA_GB = 50
@@ -162,13 +164,14 @@ enum class FxTransport(val stored: String) {
 }
 
 /**
- * How many parallel sessions the core keeps open to Mozilla's proxy (1 to 4). Each new connection goes to the next one, so a
- * network that slows every connection down on its own gives more speed with more of them; each costs a handshake and a
- * keepalive, so one stays the default.
+ * How many sessions the core keeps open to Mozilla's proxy (1 or 2). The core gives each client one session, chosen by the
+ * client's address, and on the phone every app reaches it from 127.0.0.1: all tunnels share the first session, and a second
+ * one only takes over when the first fails or has no free stream left. More than two would only add idle connections, each
+ * with its own handshake and keepalive (the core still accepts up to 4 for the desktop app).
  */
 object FxSessions {
     const val MIN = 1
-    const val MAX = 4
+    const val MAX = 2
     const val DEFAULT = 1
     fun clean(n: Int?): Int = (n ?: DEFAULT).coerceIn(MIN, MAX)
 }
@@ -219,7 +222,9 @@ object FxEnvironment {
             "HOME" to tmpDir,
             // same resource caps as the other Go engines (Psiphon, sing-box): a burst must not spread over every big core
             "GOMAXPROCS" to FxVpn.GO_MAX_PROCS,
-            "GOMEMLIMIT" to FxVpn.GO_MEMORY_LIMIT
+            "GOMEMLIMIT" to FxVpn.GO_MEMORY_LIMIT,
+            // while the app says the phone is idle (POST /api/idle), a quiet session is PINGed this often instead of every 5 s
+            "MFX_IDLE_KEEPALIVE_SECS" to FxVpn.IDLE_KEEPALIVE_SECS
         )
         val servers = FxVpn.cleanDns(dns)
         if (servers.isNotEmpty()) env["MFX_DNS"] = servers.joinToString(",")
@@ -472,6 +477,28 @@ object FxJson {
         is Long -> v.toDouble()
         is Int -> v.toDouble()
         else -> 0.0
+    }
+
+    /**
+     * GET /api/runtime as "label: value" lines for Diagnostics (the core's own Go runtime numbers, read once when the page
+     * opens). Empty for an answer that is not the runtime object.
+     */
+    fun runtimeLines(text: String): List<String> {
+        val m = MiniJson.parseObject(text) ?: return emptyList()
+        if (m["goroutines"] == null) return emptyList()
+        fun mib(b: Long) = String.format(java.util.Locale.US, "%.1f MiB", b / 1048576.0)
+        val limit = num(m, "memory_limit")
+        return listOf(
+            "Goroutines: ${num(m, "goroutines")}",
+            "Heap in use: ${mib(num(m, "heap_inuse"))}",
+            "Memory from the system: ${mib(num(m, "sys"))}",
+            "Garbage collections: ${num(m, "num_gc")}",
+            "GC pauses in total: ${String.format(java.util.Locale.US, "%.1f ms", num(m, "pause_total_ns") / 1e6)}",
+            "GC share of CPU: ${String.format(java.util.Locale.US, "%.2f%%", dbl(m, "gc_cpu_fraction") * 100)}",
+            "GOMAXPROCS: ${num(m, "max_procs")}",
+            "Memory limit: ${if (limit <= 0 || limit == Long.MAX_VALUE) "none" else mib(limit)}",
+            "Idle keepalive: ${if (bool(m, "keepalive_idle")) "on (phone idle)" else "off (5 s)"}"
+        )
     }
 
     fun status(text: String): FxStatus? {

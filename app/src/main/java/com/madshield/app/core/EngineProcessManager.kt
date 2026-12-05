@@ -853,7 +853,22 @@ class EngineProcessManager(private val context: Context) {
     }
 
     /** Screen off and the tunnel quiet: lets the local DoH client drop its idle connection. Starts no timer. */
-    fun onIdle() { front?.onIdle() }
+    fun onIdle() { front?.onIdle(); foxyIdle(true) }
+
+    /** The phone stopped being idle (screen on or traffic again): the Foxy core PINGs its sessions at once. */
+    fun onActive() { foxyIdle(false) }
+
+    /** Fire-and-forget: the Foxy core's keepalive hint ([FxClient.idle]). A core that misses it keeps the 5-second PING. */
+    private fun foxyIdle(idle: Boolean) {
+        val ep = fx?.endpoint ?: return
+        scope.launch { try { ep.client().idle(idle) } catch (_: IOException) { } }
+    }
+
+    /** The Foxy core's runtime numbers (raw JSON), or null when this is not a Foxy connection. Blocking, short. */
+    fun foxyRuntime(): String? {
+        val ep = fx?.endpoint ?: return null
+        return try { ep.client().runtime() } catch (_: IOException) { null }
+    }
 
     /**
      * UDP Support changed while connected. True = applied now (the front exists, so its relay is closed or opened

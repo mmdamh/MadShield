@@ -231,7 +231,7 @@
     <string name="link_need">Paste and save a link, or this chain cannot start.</string>
     <string name="link_keystore_fail">The link could not be saved: this phone\'s secure storage (Keystore) is not working.</string>
     <string name="link_err_empty">Paste a link first.</string>
-    <string name="link_err_scheme">This kind of link is not supported. Supported: vless://, vmess://, trojan://, ss://.</string>
+    <string name="link_err_scheme">This kind of link is not supported. Supported: vless://, vmess://, trojan://, ss://, wireguard:// and WireGuard .conf files.</string>
     <string name="link_err_malformed">The link is damaged.</string>
     <string name="link_err_port">The link has no valid port.</string>
     <string name="link_err_credential">The link has no valid user id or password.</string>
@@ -241,6 +241,7 @@
     <string name="link_err_method">This cipher is not supported.</string>
     <string name="link_err_plugin">Shadowsocks plugins are not supported.</string>
     <string name="link_err_encryption">VLESS encryption other than none is not supported.</string>
+    <string name="link_err_wireguard">The WireGuard settings are not complete or not valid.</string>
     <string name="state_chain_broken">Your custom link is not carrying traffic</string>
     <string name="state_no_endpoint">No WARP endpoint could be reached. The engine is stopped and retries with growing pauses.</string>
     <string name="notif_no_network">Waiting for network…</string>
@@ -389,6 +390,8 @@
     <string name="link_full">You can save up to %1$d links. Remove one first.</string>
     <string name="link_pick">Tap a link to use it, or this chain cannot start.</string>
     <string name="link_clipboard_empty">Nothing to paste. Copy a link first.</string>
+    <string name="link_import_conf">Import WireGuard file (.conf)</string>
+    <string name="link_conf_unreadable">The file could not be read.</string>
     <string name="link_delete_title">Remove “%1$s”?</string>
     <string name="link_delete_body">The link is deleted from this phone. This cannot be undone.</string>
     <string name="link_unusable">This link can no longer be used</string>
@@ -429,6 +432,8 @@
     <string name="diag_sec_udp">UDP</string>
     <string name="diag_sec_stability">Connection stability</string>
     <string name="diag_stability_note">Counts of real events in this connection only (checks run, recoveries, restarts). They are not energy figures. Nothing here is saved or sent.</string>
+    <string name="diag_sec_runtime">Foxy core runtime</string>
+    <string name="diag_runtime_note">The Go runtime numbers of the running Foxy core, read once when this page opens. They show whether memory or goroutines grow during a long connection. Nothing is saved or sent.</string>
     <string name="diag_stability_none">No connection is running, so there is nothing to show yet.</string>
     <string name="diag_udp_setting">UDP Support</string>
     <string name="diag_udp_enabled">Enabled</string>
@@ -657,11 +662,11 @@
     <string name="fx_engine_missing">This build has no Foxy engine.</string>
     <string name="fx_vpn_running_note">A connection is using the Foxy core right now; this page talks to it.</string>
     <string name="fx_speed_title">Speed</string>
-    <string name="fx_speed_sessions">Parallel sessions to Mozilla</string>
+    <string name="fx_speed_sessions">Sessions to Mozilla (a second one is a spare)</string>
     <string name="fx_speed_transport">Transport to Mozilla</string>
     <string name="fx_speed_h2">HTTP/2 (TCP)</string>
     <string name="fx_speed_h3">HTTP/3 (QUIC)</string>
-    <string name="fx_speed_sub">If the speed drops to a few KB/s while it still connects, your network may be slowing every connection down on its own. More parallel sessions spread your connections over several of them; HTTP/3 uses UDP instead of TCP, which some networks treat differently; HTTP/1.1 opens a separate TLS connection for each tunnel, so nothing is shared (a little more battery, and if Mozilla does not accept it the app uses HTTP/2 by itself). Try one change at a time and test the speed; 1 and HTTP/2 stay the default because more sessions cost a little more battery.</string>
+    <string name="fx_speed_sub">If the speed drops to a few KB/s while it still connects, your network may be slowing every connection down on its own. A second session is a spare: it takes over at once when the first one fails and takes the connections the first one has no room for, but it does not make one connection faster (every app on the phone counts as one client, so they share a session); HTTP/3 uses UDP instead of TCP, which some networks treat differently; HTTP/1.1 opens a separate TLS connection for each tunnel, so nothing is shared (a little more battery, and if Mozilla does not accept it the app uses HTTP/2 by itself). Try one change at a time and test the speed; 1 and HTTP/2 stay the default because a second session keeps its own connection alive and costs a little battery.</string>
     <string name="fx_speed_h1">HTTP/1.1 (TLS)</string>
     <string name="fx_speed_edge">Look for a faster server address</string>
     <string name="fx_speed_edge_sub">At busy hours one route to Mozilla can be many times slower than another. Once per network the app tries a few dozen addresses of the same service, one short secure handshake each, and keeps the quickest; no data of yours goes to them. It costs almost no battery or data.</string>

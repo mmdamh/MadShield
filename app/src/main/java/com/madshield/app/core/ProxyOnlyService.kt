@@ -61,6 +61,7 @@ class ProxyOnlyService : Service() {
         screen = ScreenWatcher(this)
         DiagnosticsHub.engineCpuTicks = { engine.cpuTicks() }
         DiagnosticsHub.udpView = { DiagnosticsHub.UdpView(engine.udpCarried(), engine.udpStats()) }
+        DiagnosticsHub.foxyRuntime = { engine.foxyRuntime() }
         // Connections page (update26): read through these hooks only while the page is on screen.
         InsightHub.connections = { engine.connectionsSnapshot() }
         InsightHub.closeConnection = { id -> engine.closeConnection(id) }
@@ -209,6 +210,7 @@ class ProxyOnlyService : Service() {
             val wasIdle = idle
             idle = idleTracker.onTick(android.os.SystemClock.elapsedRealtime(), isScreenOn(), null)
             if (idle && !wasIdle) engine.onIdle() // screen off: the DoH client drops its idle connection
+            if (!idle && wasIdle) engine.onActive() // screen on or traffic: the Foxy core checks its sessions now
             // No network at all: stop the engine instead of letting it scan and fail in a loop (same rule as the VPN mode).
             if (netWatcher.isOffline()) {
                 delay(PowerPolicy.OFFLINE_GRACE_MS) // a handover can say "no network" for a moment
@@ -386,6 +388,7 @@ class ProxyOnlyService : Service() {
         screen.stop()
         DiagnosticsHub.engineCpuTicks = null
         DiagnosticsHub.udpView = null
+        DiagnosticsHub.foxyRuntime = null
         DiagnosticsHub.stabilityReport = null
         stability?.log?.flush()
         stability = null

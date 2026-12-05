@@ -28,6 +28,11 @@ class FxEndpoint(val apiPort: Int, val socksPort: Int, val auth: SocksAuth, val 
  */
 class FxCoreProcess(private val context: Context) {
 
+    private companion object {
+        /** How long the core may take to shut down on SIGTERM before it is killed. */
+        const val STOP_GRACE_MS = 3_000L
+    }
+
     @Volatile private var process: Process? = null
     @Volatile private var dying: Process? = null
     @Volatile var endpoint: FxEndpoint? = null
@@ -123,7 +128,10 @@ class FxCoreProcess(private val context: Context) {
         RingLogBuffer.append("[fxvpn] stopping")
         dying = p
         p.destroy() // the core shuts down on SIGTERM
-        scope.launch { CoreProcessGuard.stop(p, 750) }
+        // Up to 3 s for the core's own shutdown (it closes its sessions to Mozilla and saves the proxy addresses it learned,
+        // which a SIGKILL after 0.75 s used to lose). In the background: nothing waits for it, and a new start right away
+        // still only waits a second for this one (waitForPrevious).
+        scope.launch { CoreProcessGuard.stop(p, STOP_GRACE_MS) }
     }
 
     /** One line saying why the core is not running (null when unknown). Call from a background thread. */

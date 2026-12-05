@@ -71,6 +71,16 @@ class FxClient(private val apiPort: Int, private val tokenFile: File) {
     fun networkChanged(up: Boolean) { call("POST", "/api/network", json("up" to up), 8_000) }
 
     /**
+     * Says whether the phone is idle (screen off, almost no traffic). While it is, a quiet session to Mozilla PINGs every
+     * MFX_IDLE_KEEPALIVE_SECS instead of every 5 s, so the mobile radio can reach its low-power state; on false every
+     * session PINGs at once. Short timeout: it is a hint, never worth waiting for.
+     */
+    fun idle(idle: Boolean) { call("POST", "/api/idle", json("idle" to idle), 3_000) }
+
+    /** The Go runtime's numbers (goroutines, heap, GC, limits) as the core reports them, raw JSON for Diagnostics. */
+    fun runtime(): String = call("GET", "/api/runtime", null, 3_000)
+
+    /**
      * Opens a new upstream session now (a new address and handshake if the old ones are the problem), without restarting
      * the core and without saying the network changed. True when a session was replaced.
      */

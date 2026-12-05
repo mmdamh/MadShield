@@ -141,6 +141,7 @@ class AetherVpnService : VpnService() {
         DiagnosticsHub.tunRunning = { tunEngine?.let { e -> runCatching { e.isRunning() }.getOrNull() } }
         DiagnosticsHub.tunEngineId = { tunEngine?.id }
         DiagnosticsHub.udpView = { DiagnosticsHub.UdpView(engine.udpCarried(), engine.udpStats()) }
+        DiagnosticsHub.foxyRuntime = { engine.foxyRuntime() }
         // Connections and Usage pages (update26): they read through these hooks only while they are on screen.
         usage = UsageRecorder(UsageFile.read(filesDir)) { text -> UsageFile.write(filesDir, text) }
         InsightHub.connections = { engine.connectionsSnapshot() }
@@ -499,6 +500,7 @@ class AetherVpnService : VpnService() {
                 idle = if (!screenNow && idleCounters == null && tunEngine?.id != TunEngineId.HEV) idleTracker.onUnknownCounters()
                 else idleTracker.onTick(android.os.SystemClock.elapsedRealtime(), screenNow, idleCounters?.totalBytes)
                 if (idle && !wasIdle) engine.onIdle() // screen off + quiet: the DoH client drops its idle connection
+                if (!idle && wasIdle) engine.onActive() // screen on or traffic: the Foxy core checks its sessions now
                 val cadence = PowerPolicy.cadence(screenNow, idle)
                 try {
                     // No network at all: nothing the engine does can work, and it would only keep scanning and
@@ -785,6 +787,7 @@ class AetherVpnService : VpnService() {
         DiagnosticsHub.tunRunning = null
         DiagnosticsHub.tunEngineId = null
         DiagnosticsHub.udpView = null
+        DiagnosticsHub.foxyRuntime = null
         DiagnosticsHub.stabilityReport = null
         stability?.log?.flush()
         stability = null

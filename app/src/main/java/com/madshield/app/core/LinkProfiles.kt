@@ -44,7 +44,13 @@ object LinkProfiles {
     }
 
     /**
-     * Adds [rawLink]. [name] blank = take the link's own name. A profile added while NOTHING is active (the very first one, or
+     * update55: the text as it is saved. A WireGuard `.conf` file becomes one `wireguard://` line ([WireGuardConf]), so
+     * a profile is still one string; anything else is only trimmed. [confName] names a converted file (its file name).
+     */
+    fun normalize(raw: String, confName: String = ""): String = raw.trim().let { WireGuardConf.toUri(it, confName) ?: it }
+
+    /**
+     * Adds [rawLink] (a link, or the text of a WireGuard `.conf` file). [name] blank = take the link's own name. A profile added while NOTHING is active (the very first one, or
      * after the active one was removed) becomes active by itself; otherwise a new one never takes over silently: switching is always the user's tap.
      */
     fun add(
@@ -53,7 +59,7 @@ object LinkProfiles {
         name: String = "",
         makeId: () -> String = { java.util.UUID.randomUUID().toString().take(8) }
     ): LinkAdd {
-        val link = rawLink.trim()
+        val link = normalize(rawLink)
         val parsed = ProxyLink.parse(link)
         if (parsed is LinkParse.Err) return LinkAdd.Invalid(parsed)
         parsed as LinkParse.Ok

@@ -92,6 +92,7 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
     var signals by remember { mutableStateOf(LogSignals()) }
     var udpView by remember { mutableStateOf<DiagnosticsHub.UdpView?>(null) }
     var stabilityLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var runtimeLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val window = remember { RateWindow() }
 
@@ -107,6 +108,8 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
         engineAlive = snap.first
         bridgeUp = snap.second
         signals = snap.third
+        // once per opening: the core reads its memory statistics only when asked (it pauses its threads for a moment)
+        runtimeLines = withContext(Dispatchers.IO) { DiagnosticsHub.foxyRuntime?.invoke()?.let { FxJson.runtimeLines(it) } ?: emptyList() }
         now = System.currentTimeMillis()
     }
 
@@ -283,6 +286,17 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
                     val k = line.lastIndexOf(": ")
                     if (k > 0 && k + 2 < line.length) MadRow(line.substring(0, k), value = ltr(line.substring(k + 2)), chevron = false)
                     else MadPad { Note(line) }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ Foxy core runtime (only on a Foxy connection)
+        if (runtimeLines.isNotEmpty()) {
+            MadGroup(header = stringResource(R.string.diag_sec_runtime), footer = stringResource(R.string.diag_runtime_note)) {
+                runtimeLines.forEachIndexed { i, line ->
+                    if (i > 0) MadDivider()
+                    val k = line.lastIndexOf(": ")
+                    MadRow(line.substring(0, k), value = ltr(line.substring(k + 2)), chevron = false)
                 }
             }
         }
