@@ -1233,6 +1233,13 @@ fun routeFrontTests() {
                 wgServers.none { it["detour"] == null })
         check("wg config: IPv4 only without an IPv6 address, prefer IPv4 with one", wgDns["strategy"] == "ipv4_only" &&
             m(MiniJson.parseObject(SingBoxConfig.build(wg2, 1823, 1824))!!["dns"]).let { it["strategy"] == "prefer_ipv4" && m((it["servers"] as List<*>)[0])["server"] == "1.1.1.1" })
+        check("wg ipv6 (update56): the app's DoH asks AAAA when the WireGuard tunnel has IPv6, not when it has none",
+            SingBoxConfig.carriesIpv6(wg2) && !SingBoxConfig.carriesIpv6(wg1) && !SingBoxConfig.carriesIpv6(v1) &&
+                SingBoxConfig.frontIpMode("v4", wg2) == "both" && SingBoxConfig.frontIpMode("both", wg2) == "both" &&
+                SingBoxConfig.frontIpMode("v6", wg2) == "v6" && SingBoxConfig.frontIpMode("v6", wg1) == "v4" &&
+                SingBoxConfig.frontIpMode("both", wg1) == "v4")
+        check("wg ipv6 (update56): other links and no link keep the setting as it is",
+            SingBoxConfig.frontIpMode("v4", v1) == "v4" && SingBoxConfig.frontIpMode("v6", v1) == "v6" && SingBoxConfig.frontIpMode("both", null) == "both")
         check("wg config: an IPv6 DNS server is not used by an IPv4-only tunnel",
             m((m(MiniJson.parseObject(SingBoxConfig.build(wg1.copy(dns = "fd00::1"), 1823, 1824))!!["dns"])["servers"] as List<*>)[0])["server"] == "1.1.1.1")
 

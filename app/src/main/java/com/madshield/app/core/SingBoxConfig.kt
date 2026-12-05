@@ -1,7 +1,7 @@
 package com.madshield.app.core
 
 /**
- * The sing-box configuration for the "custom link" chain. Written against sing-box v1.14.3
+ * The sing-box configuration for the "custom link" chain. Written against sing-box v1.15.0-alpha.16
  * (native/singbox.pin): option names checked in that source's option/ directory (the .go files), and the golden files in
  * tests/pure/golden/ are validated by the real `sing-box check` in CI.
  *
@@ -34,6 +34,22 @@ object SingBoxConfig {
     const val WG_DEFAULT_DNS = "1.1.1.1"
 
     fun isWireGuard(link: LinkParse.Ok): Boolean = link.outbound["type"] == "wireguard"
+
+    /** update56: a WireGuard link whose tunnel has an IPv6 address, so sites can be reached over IPv6 through it. */
+    fun carriesIpv6(link: LinkParse.Ok): Boolean =
+        isWireGuard(link) && (link.outbound["address"] as? List<*>).orEmpty().any { it.toString().contains(':') }
+
+    /**
+     * update56: the record types the app's own DoH ([FrontResolver]) asks for when the custom chain is on. With a
+     * WireGuard link the TUNNEL decides, not the WARP engine's IP setting: with an IPv6 address "both" (A first, AAAA
+     * when a name has no A record, so IPv6-only sites open), or "v6" if the user chose IPv6 first; without one "v4"
+     * (an AAAA answer could not be reached). Every other link keeps [ipMode] exactly as before.
+     */
+    fun frontIpMode(ipMode: String, link: LinkParse.Ok?): String = when {
+        link == null || !isWireGuard(link) -> ipMode
+        carriesIpv6(link) -> if (ipMode == "v6") "v6" else "both"
+        else -> "v4"
+    }
 
     fun build(link: LinkParse.Ok, corePort: Int, listenPort: Int, logLevel: String = "warn"): String {
         require(corePort in 1..65535 && listenPort in 1..65535) { "bad port" }
@@ -80,7 +96,7 @@ object SingBoxConfig {
      * IPv4 only when the tunnel has no IPv6 address: an AAAA answer could not be reached through it anyway.
      */
     private fun wireGuardDns(link: LinkParse.Ok): Map<String, Any?> {
-        val hasV6 = (link.outbound["address"] as? List<*>).orEmpty().any { it.toString().contains(':') }
+        val hasV6 = carriesIpv6(link)
         val server = link.dns?.takeIf { hasV6 || !it.contains(':') } ?: WG_DEFAULT_DNS
         return linkedMapOf(
             "servers" to listOf(

@@ -2,7 +2,7 @@ package com.madshield.app.core
 
 /**
  * The sing-box configuration for the experimental "sing-box TUN" tunnel engine. Written against sing-box
- * v1.15.0-alpha.13 (native/singbox-tun.pin); the golden files in tests/pure/golden-singtun/ are validated by the real
+ * v1.15.0-alpha.16 (native/singbox-tun.pin); the golden files in tests/pure/golden-singtun/ are validated by the real
  * `sing-box check` of that pin in CI.
  *
  *   apps -> Android TUN (the app's VpnService; the fd is handed over, see TunFdChannel)

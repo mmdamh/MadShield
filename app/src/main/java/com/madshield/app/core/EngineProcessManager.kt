@@ -236,7 +236,9 @@ class EngineProcessManager(private val context: Context) {
                 throw IllegalStateException("Local DoH is on but none of the resolvers is valid. Fix them in the DNS tab.")
             }
             RouteFront.Options(
-                resolver = FrontResolver(DohTransports.create(specs, plan.upstreamPort), config.ipMode, config.dohServeStale),
+                // update56: through a WireGuard chain the tunnel's own addresses decide whether AAAA is asked for.
+                resolver = FrontResolver(DohTransports.create(specs, plan.upstreamPort),
+                    SingBoxConfig.frontIpMode(config.ipMode, singboxLink), config.dohServeStale),
                 directResolver = if (config.dohForDirect) {
                     FrontResolver(DohTransports.create(specs, null), config.ipMode, config.dohServeStale)
                 } else null,

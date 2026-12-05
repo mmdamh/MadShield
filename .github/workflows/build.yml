@@ -228,8 +228,8 @@ jobs:
           retention-days: 1
 
   # The official sing-box core, for the "custom link" privacy chain (vless / vmess / trojan / shadowsocks / wireguard links).
-  # Built from the exact commit in native/singbox.pin (v1.14.3) with only the features the app uses
-  # (uTLS fingerprints; WireGuard with its userspace gVisor stack, update55, because the chain has no TUN of its own;
+  # Built from the exact commit in native/singbox.pin (v1.15.0-alpha.16, update56) with only the features the app uses
+  # (uTLS fingerprints; WireGuard, update55, which in 1.15 runs on sing-tun's own userspace stack, so no `with_gvisor`;
   # no TUN, no QUIC). The build is allowed to fail WITHOUT blocking the APK:
   # build-apk simply ships without libsingbox.so and the app then says the custom chain is not in this build.
   build-native-singbox:
@@ -244,7 +244,7 @@ jobs:
             goarch: arm64
             goarm: ""
     env:
-      SINGBOX_VERSION: "1.14.3"
+      SINGBOX_VERSION: "1.15.0-alpha.16"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -268,13 +268,13 @@ jobs:
       - name: Patch sing-box (no netlink network monitor)
         run: python3 native/singbox-patches/no-netlink/apply.py native/sing-box
 
-      # sing-box v1.14 needs Go 1.25.5 or newer (its go.mod). "1.25" gives the LATEST 1.25 patch release, which carries the
-      # standard-library security fixes that 1.25.5 lacks, and stays on the Go minor this sing-box version is built with
-      # upstream (it relies on the badlinkname/checklinkname tags, which a newer Go minor may refuse).
+      # sing-box 1.15.0-alpha.16 needs Go 1.26.11 or newer (its go.mod) and upstream releases it with Go 1.27.4. "1.27" gives
+      # the LATEST 1.27 patch release: the Go minor upstream builds this version with (it relies on the
+      # badlinkname/checklinkname tags, which a Go minor upstream has not tried may refuse).
       - name: Install Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25"
+          go-version: "1.27"
           cache: false
 
       # CGO off = a static ELF that runs as-is on Android (same approach as the Psiphon build).
@@ -289,7 +289,7 @@ jobs:
         run: |
           set -e
           go build -v -trimpath -o "$GITHUB_WORKSPACE/sing-box-out" \
-            -tags "with_utls,with_wireguard,with_gvisor,badlinkname,tfogo_checklinkname0" \
+            -tags "with_utls,with_wireguard,badlinkname,tfogo_checklinkname0" \
             -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION}' $(cat release/LDFLAGS) -s -w -buildid=" \
             ./cmd/sing-box
           ls -l "$GITHUB_WORKSPACE/sing-box-out"
@@ -320,7 +320,7 @@ jobs:
 
   # EXPERIMENTAL (update24): a SECOND sing-box, built from the 1.15 alpha in native/singbox-tun.pin, used only as the
   # optional "sing-box TUN" tunnel engine (Settings > Tunnel engine). It has its own pin and its own file name
-  # (libsingtun.so) so the stable chain binary above (v1.14.3) is never touched. 1.15 carries sing-tun's own TCP/IP stack
+  # (libsingtun.so); since update56 both pins are the same 1.15.0-alpha.16 commit, kept as two files so they can differ again. 1.15 carries sing-tun's own TCP/IP stack
   # (no `with_gvisor` needed). The tun-fd patch lets it take the TUN fd the app already owns. Like the job above it may
   # fail WITHOUT blocking the APK: the app then simply has no sing-box TUN engine and says so.
   build-native-singtun:
@@ -334,7 +334,7 @@ jobs:
           - abi: arm64-v8a
             goarch: arm64
     env:
-      SINGBOX_VERSION: "1.15.0-alpha.13"
+      SINGBOX_VERSION: "1.15.0-alpha.16"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -362,11 +362,11 @@ jobs:
       - name: Patch sing-box (TUN file descriptor from the app)
         run: python3 native/singbox-patches/tun-fd/apply.py native/sing-box-tun
 
-      # go.mod of this pin says go 1.25.5; "1.25" is the latest 1.25 patch release.
+      # go.mod of this pin says go 1.26.11; upstream builds it with 1.27.4; "1.27" is the latest 1.27 patch release.
       - name: Install Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25"
+          go-version: "1.27"
           cache: false
 
       - name: Build sing-box (TUN engine)
@@ -528,7 +528,7 @@ jobs:
       - name: Install Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25"
+          go-version: "1.27"
           cache: false
 
       - name: Build sing-box for this runner
@@ -538,7 +538,7 @@ jobs:
         run: |
           set -e
           go build -trimpath -o "$GITHUB_WORKSPACE/sb" \
-            -tags "with_utls,with_wireguard,with_gvisor,badlinkname,tfogo_checklinkname0" \
+            -tags "with_utls,with_wireguard,badlinkname,tfogo_checklinkname0" \
             -ldflags "$(cat release/LDFLAGS) -s -w -buildid=" ./cmd/sing-box
           "$GITHUB_WORKSPACE/sb" version | head -3
 
@@ -552,7 +552,7 @@ jobs:
           exit $fail
 
   # Same idea for the experimental sing-box TUN engine: its goldens (tests/pure/golden-singtun/) are written for the
-  # 1.15 alpha in native/singbox-tun.pin, so they are checked by THAT version, not by the 1.14.3 job above.
+  # 1.15 alpha in native/singbox-tun.pin, so they are checked by THAT version (the same commit as the chain since update56).
   singtun-config-check:
     name: sing-box check (TUN engine goldens)
     runs-on: ubuntu-24.04
@@ -580,7 +580,7 @@ jobs:
       - name: Install Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25"
+          go-version: "1.27"
           cache: false
 
       - name: Build sing-box for this runner

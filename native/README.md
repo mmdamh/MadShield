@@ -35,12 +35,12 @@ exported symbols of both libraries with `llvm-nm`.
 
 | Binary | Pin file | Version | Used for |
 |---|---|---|---|
-| `libsingbox.so` | `native/singbox.pin` | v1.14.3 | the custom-link chain (protocol converter on top of the core's SOCKS port) |
-| `libsingtun.so` | `native/singbox-tun.pin` | v1.15.0-alpha.13 (`824dbcfb...`) | EXPERIMENTAL "sing-box TUN" tunnel engine (Settings > Tunnel engine); never used unless chosen |
+| `libsingbox.so` | `native/singbox.pin` | v1.15.0-alpha.16 (`21ce047e...`, update56) | the custom-link chain (protocol converter on top of the core's SOCKS port) |
+| `libsingtun.so` | `native/singbox-tun.pin` | v1.15.0-alpha.16 (`21ce047e...`, update56) | EXPERIMENTAL "sing-box TUN" tunnel engine (Settings > Tunnel engine); never used unless chosen |
 
 `libsingtun.so` exists because sing-box 1.15 ships sing-tun's own TCP/IP stack (the `stack` option is deprecated and
-removed in 1.17.0, so no `stack` key is ever written). 1.15.0 is still an alpha: the pin is deliberate and separate so the
-stable chain binary is not affected. Build tags: `badlinkname,tfogo_checklinkname0` (no `with_gvisor`: the new stack needs
+removed in 1.17.0, so no `stack` key is ever written). 1.15.0 is still an alpha. Since update56 (owner's request: the latest sing-box) the chain uses the same commit; the two
+pin files stay separate so the two binaries can be moved independently again. Build tags: `badlinkname,tfogo_checklinkname0` (no `with_gvisor`: the new stack needs
 none). Patches applied by CI, each fails the build unless its target matches exactly once
 (`scripts/test-singbox-patches.sh` checks that against the pin):
 
@@ -93,10 +93,12 @@ re-read aether-core's `cli.rs` (flag names), `routing.rs` (rule file format) and
   (`core/SingBoxConfig.kt`) and runs the **official** sing-box as a child process, `libsingbox.so`.
   The configuration goes in on **stdin**, so the link's credential is never written to disk.
 * sing-box is only a protocol converter here: one SOCKS inbound, one outbound for your server that is dialled
-  *through* the Aether core's SOCKS (`detour`), no DNS, no TUN, no rules.
-* `native/singbox.pin` is the exact commit (v1.14.3). Build: static ELF, `CGO_ENABLED=0`, tags
-  `with_utls,badlinkname,tfogo_checklinkname0`, the linker flags from sing-box's own `release/LDFLAGS`.
-  Needs Go 1.25.5 (taken from sing-box's `go.mod`).
+  *through* the Aether core's SOCKS (`detour`), no TUN, no rules, and no DNS except for WireGuard (update55), which must
+  resolve names itself and does so inside its own tunnel.
+* `native/singbox.pin` is the exact commit (v1.15.0-alpha.16). Build: static ELF, `CGO_ENABLED=0`, tags
+  `with_utls,with_wireguard,badlinkname,tfogo_checklinkname0` (WireGuard runs on sing-tun's own stack in 1.15, so no
+  `with_gvisor`), the linker flags from sing-box's own `release/LDFLAGS`. Needs Go 1.26.11 (its `go.mod`); CI uses the
+  latest Go 1.27, the minor upstream releases it with.
 * The job is `continue-on-error`: if it fails, the APK is built without `libsingbox.so` and the custom chain says
   so in the app. `singbox-config-check` runs the real `sing-box check` on `tests/pure/golden/*.json`
   (the files the app's builder produces; the pure tests compare them byte for byte).
