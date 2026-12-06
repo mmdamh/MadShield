@@ -28,13 +28,13 @@ class VpnTileService : TileService() {
 
     override fun onTileAdded() {
         super.onTileAdded()
-        RingLogBuffer.append("[tile] added")
+        RingLogBuffer.appendDebug("[tile] added")
         runCatching { render(AetherController.state.value) }
     }
 
     override fun onStartListening() {
         super.onStartListening()
-        RingLogBuffer.append("[tile] listening, state=${AetherController.state.value::class.simpleName}")
+        RingLogBuffer.appendDebug("[tile] listening, state=${AetherController.state.value::class.simpleName}")
         // Draw the current state first, so the tile is right even if the collector below never gets to run.
         runCatching { render(AetherController.state.value) }
         val s = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
@@ -70,7 +70,7 @@ class VpnTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val state = AetherController.state.value
-        RingLogBuffer.append("[tile] tapped, state=${state::class.simpleName}")
+        RingLogBuffer.appendDebug("[tile] tapped, state=${state::class.simpleName}")
         // Its own scope: closing the shade right after the tap (onStopListening) must not cancel the tap's work half way.
         CoroutineScope(Dispatchers.Main.immediate + SupervisorJob()).launch {
             // A failed settings read must never end in a silent no-op (or a crash): tell the user by opening the app.

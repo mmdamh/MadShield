@@ -245,6 +245,8 @@
     <string name="state_chain_broken">Your custom link is not carrying traffic</string>
     <string name="state_no_endpoint">No WARP endpoint could be reached. The engine is stopped and retries with growing pauses.</string>
     <string name="notif_no_network">Waiting for network…</string>
+    <string name="log_debug">Debug log</string>
+    <string name="log_debug_sub">Off: the log keeps only start, stop, retries and real failures. On: also packet counters, CPU samples and every single per-connection error. Takes effect at once; the log is still memory-only.</string>
     <string name="log_redact_copy">Remove IPs and keys when copying</string>
     <string name="log_redact_copy_sub">Private addresses are hidden, public ones keep only their first two numbers, and tokens and keys are removed.</string>
     <string name="sec_leak">Leak protection</string>
@@ -336,7 +338,7 @@
     <string name="notif_disconnect">Disconnect</string>
     <string name="sw_notif_speed">Speed in notification</string>
     <string name="sw_power_saver">Battery saver</string>
-    <string name="sw_power_saver_sub">Sends fewer keep-alive and health packets and waits longer before it calls a quiet tunnel dead. Less radio use and fewer needless reconnects; a real outage is noticed up to about 30 seconds later. Takes effect at the next connect.</string>
+    <string name="sw_power_saver_sub">Sends fewer keep-alive packets (every 25 s instead of 5 s) and waits longer (30 s) before it calls a quiet tunnel dead. Less radio use and fewer needless reconnects; a real outage is noticed up to about 30 seconds later. The core still checks its tunnel every few seconds unless the optional health-interval patch is built in. Takes effect at the next connect.</string>
     <string name="err_include_only_empty">\"Only selected apps\" is on but no app is selected (or the selected apps are gone). Select at least one app, or switch the mode off.</string>
     <string name="sw_notif_speed_sub">Shows upload and download speed in the status notification, like sing-box. Updates only while the screen is on, so it costs nothing in your pocket. VPN mode only.</string>
     <string name="tile_off">Off</string>

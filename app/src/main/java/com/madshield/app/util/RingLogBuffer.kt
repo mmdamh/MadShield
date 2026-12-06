@@ -32,6 +32,14 @@ object RingLogBuffer {
     private val buffer = ArrayDeque<Entry>(CAPACITY + 1)
     private val versionCounter = AtomicLong(0)
 
+    /**
+     * update57: the "Debug log" switch (off by default). While it is off, [appendDebug] lines (packet counters, CPU samples,
+     * tile events) are not recorded at all and the engines' per-connection error lines are folded into one summary
+     * ([EngineLogFolder]); the log then holds what a person reads: start, stop, retries and real failures.
+     * Set from the stored setting by [com.madshield.app.MadShieldApp]; reading it costs nothing.
+     */
+    @Volatile var debug: Boolean = false
+
     /** Changes whenever the visible content changes. Cheap to read from any thread. */
     val version: Long get() = versionCounter.get()
 
@@ -46,6 +54,11 @@ object RingLogBuffer {
             buffer.addLast(Entry(text, 1))
         }
         versionCounter.incrementAndGet()
+    }
+
+    /** A line only a person debugging wants: recorded only while [debug] is on. */
+    fun appendDebug(line: String) {
+        if (debug) append(line)
     }
 
     /** The lines as shown to the user, oldest first; repeats carry a trailing count. */

@@ -289,7 +289,7 @@ class MainActivity : ComponentActivity() {
                     composable("advanced") {
                         AdvancedScreen(config, { t -> updateConfig(t) }, { nav.popBackStack() })
                     }
-                    composable("log") { LogScreen(onBack = { nav.popBackStack() }) }
+                    composable("log") { LogScreen(config.debugLog, { v -> updateConfig { it.copy(debugLog = v) } }, onBack = { nav.popBackStack() }) }
                     composable("connections") { ConnectionsScreen(config, onBack = { nav.popBackStack() }) }
                     composable("usage") { UsageScreen(onBack = { nav.popBackStack() }) }
                     composable("fxvpn") { FirefoxVpnScreen(onBack = { nav.popBackStack() }) }

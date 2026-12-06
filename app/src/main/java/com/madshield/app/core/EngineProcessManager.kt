@@ -2,6 +2,7 @@ package com.madshield.app.core
 
 import android.content.Context
 import android.os.Build
+import com.madshield.app.util.EngineLogFolder
 import com.madshield.app.util.RingLogBuffer
 import kotlinx.coroutines.*
 import java.io.BufferedReader
@@ -541,12 +542,13 @@ class EngineProcessManager(private val context: Context) {
             singboxPort = listenPort
         }
 
+        val flowFolder = EngineLogFolder("[singbox]", { RingLogBuffer.append(it) }, { RingLogBuffer.debug }, android.os.SystemClock::elapsedRealtime)
         singboxPump = scope.launch {
             try {
                 BufferedReader(InputStreamReader(sp.inputStream)).use { reader ->
                     while (isActive) {
                         val line = reader.readLine() ?: break
-                        RingLogBuffer.append("[singbox] $line")
+                        flowFolder.offer(line) // per-flow error lines are folded unless the Debug log is on (update57)
                         synchronized(singboxTail) {
                             if (singboxTail.size >= 20) singboxTail.removeFirst()
                             singboxTail.addLast(line)
@@ -556,6 +558,7 @@ class EngineProcessManager(private val context: Context) {
             } catch (_: IOException) {
             }
             val code = try { sp.waitFor() } catch (_: InterruptedException) { -1 }
+            flowFolder.flush()
             if (singbox === sp) {
                 val lines = synchronized(singboxTail) { singboxTail.toList() }
                 singboxExit = EngineExit(code, lines)

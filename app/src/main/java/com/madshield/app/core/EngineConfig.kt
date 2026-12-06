@@ -194,6 +194,13 @@ data class EngineConfig(
      */
     val powerSaver: Boolean = true,
 
+    /**
+     * update57: the log page's "Debug log" switch. Off (default): the log holds start, stop, retries and real failures only;
+     * on: also packet counters, CPU samples, tile events and every per-connection error line of the engines.
+     * Not a restart setting: it is read per line ([com.madshield.app.util.RingLogBuffer.debug]).
+     */
+    val debugLog: Boolean = false,
+
     // Local DoH (update11): names are resolved by the app itself through DoH, in every mode, instead of by
     // the core. Off by default; with it off the behaviour is exactly that of update10.
     val dohOn: Boolean = false,

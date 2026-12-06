@@ -583,7 +583,7 @@ class AetherVpnService : VpnService() {
                             if (c != null) {
                                 val order = if (tunEngine?.id == TunEngineId.HEV) "hev order: tx pkts, tx bytes, rx pkts, rx bytes"
                                 else "tx pkts, tx bytes, rx pkts, rx bytes; - = not counted"
-                                RingLogBuffer.append("[vpn] tunnel counters: ${c.txPackets ?: "-"} / ${c.txBytes} B / ${c.rxPackets ?: "-"} / ${c.rxBytes} B ($order)")
+                                RingLogBuffer.appendDebug("[vpn] tunnel counters: ${c.txPackets ?: "-"} / ${c.txBytes} B / ${c.rxPackets ?: "-"} / ${c.rxBytes} B ($order)")
                             }
                         }
                         // CPU use of the engine (and Psiphon), about once a minute, so heat/battery
@@ -596,7 +596,7 @@ class AetherVpnService : VpnService() {
                             val ticks = engine.cpuTicks()
                             if (ticks != null && lastCpuAt != 0L) {
                                 val pct = CpuSampler.percent(lastCpuTicks, ticks, now - lastCpuAt)
-                                RingLogBuffer.append("[power] engine cpu %.1f%% of one core over the last %ds (screen %s)".format(
+                                RingLogBuffer.appendDebug("[power] engine cpu %.1f%% of one core over the last %ds (screen %s)".format(
                                     pct, (now - lastCpuAt) / 1000, if (isScreenOn()) "on" else "off"))
                             }
                             // hev runs INSIDE this app process and the sing-box TUN engine in its own process: to compare the two
@@ -604,7 +604,7 @@ class AetherVpnService : VpnService() {
                             val appTicks = runCatching { CpuSampler.parseTicks(File("/proc/self/stat").readText()) }.getOrNull()
                             if (appTicks != null && lastAppCpuAt != 0L) {
                                 val pct = CpuSampler.percent(lastAppCpuTicks, appTicks, now - lastAppCpuAt)
-                                RingLogBuffer.append("[power] app cpu %.1f%% of one core over the last %ds (tunnel engine: %s)".format(
+                                RingLogBuffer.appendDebug("[power] app cpu %.1f%% of one core over the last %ds (tunnel engine: %s)".format(
                                     pct, (now - lastAppCpuAt) / 1000, tunEngine?.id?.stored ?: "none"))
                             }
                             if (appTicks != null) { lastAppCpuTicks = appTicks; lastAppCpuAt = now }

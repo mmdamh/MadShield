@@ -31,11 +31,11 @@ object FxWebChannel {
         return Message(command, msg["messageId"] as? String ?: "", data)
     }
 
-    /** Only Mozilla's account pages may talk to the bridge (and be shown): `accounts.firefox.com` and other `*.firefox.com`. */
-    fun hostAllowed(host: String?): Boolean {
-        val h = host?.lowercase()?.trimEnd('.') ?: return false
-        return h == "firefox.com" || h.endsWith(".firefox.com")
-    }
+    /** The one host whose page may talk to the bridge (update57: was every `*.firefox.com`; the sign-in message comes from this one). */
+    const val BRIDGE_HOST = "accounts.firefox.com"
+
+    /** Only Mozilla's account page ([BRIDGE_HOST]) may talk to the bridge; other firefox.com pages may still be shown ([navigationAllowed]). */
+    fun hostAllowed(host: String?): Boolean = host?.lowercase()?.trimEnd('.') == BRIDGE_HOST
 
     /** Hosts the WebView may open as a page: the account pages and Mozilla's own sites (help, terms), over https only. */
     fun navigationAllowed(scheme: String?, host: String?): Boolean {

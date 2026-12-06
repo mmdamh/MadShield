@@ -1,4 +1,6 @@
 import com.madshield.app.core.*
+import com.madshield.app.util.EngineLogFolder
+import com.madshield.app.util.RingLogBuffer
 
 var fails = 0
 fun check(name: String, ok: Boolean) { if (!ok) { fails++; println("FAIL: $name") } else println("ok:   $name") }
@@ -891,6 +893,42 @@ fun routeFrontTests() {
         check("online again after the gap", t.available("wifi") && t.online)
         check("a stranger network lost is ignored", !t.lost("other") && t.online)
         check("grace period is 5 s", PowerPolicy.OFFLINE_GRACE_MS == 5_000L)
+    }
+    // update57: the Debug log switch and the per-flow folder of the sing-box engines
+    run {
+        val flow = "ERROR[1853] [1895538584 8ms] connection: listen packet connection using  using outbound/socks[upstream]: socks5: request rejected, code=7"
+        val flow2 = "ERROR[3320] [71002203 2ms] connection: open connection to ureca.samsungapps.com:443 using outbound/socks[upstream]: socks5: request rejected, code=2"
+        val warn = "WARN[12] [5 1s] connection: report handshake success: go: connection reset by peer"
+        val own = "ERROR[2405] endpoint/wireguard[proxy]: read packet: read udp 10.0.0.2:42907->10.0.0.1:39280: read: connection refused"
+        val start = "INFO[0] sing-box started (0.12s)"
+        check("per-flow lines are recognised", EngineLogFolder.isPerFlow(flow) && EngineLogFolder.isPerFlow(flow2) && EngineLogFolder.isPerFlow(warn))
+        check("endpoint and start-up lines are not per-flow", !EngineLogFolder.isPerFlow(own) && !EngineLogFolder.isPerFlow(start))
+        var clock = 1_000L
+        val out = mutableListOf<String>()
+        var debug = false
+        val f = EngineLogFolder("[singtun]", { out += it }, { debug }, { clock })
+        f.offer(start); f.offer(flow); f.offer(flow2); f.offer(warn)
+        check("debug off: only the non-flow line is listed", out == listOf("[singtun] $start"))
+        clock += 59_000L; f.offer(flow)
+        check("still folded just before the period", out.size == 1)
+        clock += 2_000L; f.offer(flow2)
+        check("one summary after the period, with the count", out.size == 2 && out[1].contains("5 per-connection error lines") && out[1].contains("Debug log"))
+        check("the summary does not trip the Diagnostics scan", LogSignals.scan(listOf(out[1])).let { it.tcp == 0 && it.handshake == 0 && it.dns == 0 })
+        f.offer(flow); clock += 5_000L; f.flush()
+        check("flush writes the pending count", out.size == 3 && out[2].contains("1 per-connection error lines"))
+        f.flush()
+        check("flush with nothing pending writes nothing", out.size == 3)
+        f.offer(own)
+        check("a real error line passes through", out.last() == "[singtun] $own")
+        debug = true; f.offer(flow)
+        check("debug on: every line is listed as it is", out.last() == "[singtun] $flow")
+        // the buffer's own switch
+        RingLogBuffer.clear(); RingLogBuffer.debug = false
+        RingLogBuffer.appendDebug("[vpn] tunnel counters: 1 / 2 B")
+        check("appendDebug records nothing while the switch is off", RingLogBuffer.size() == 0)
+        RingLogBuffer.debug = true; RingLogBuffer.appendDebug("[vpn] tunnel counters: 1 / 2 B")
+        check("appendDebug records while it is on", RingLogBuffer.size() == 1)
+        RingLogBuffer.debug = false; RingLogBuffer.clear()
     }
     run {
         val eof = "[2026-10-22T08:31:40.850Z WARN  aether::psiphon] [-] psiphon: SOCKS proxy accept error: socks5ReadCommand: EOF"
@@ -2197,8 +2235,9 @@ private fun fxWebTests() {
         FxWebChannel.login(msg("fxaccounts:login", "", """{"email":"nobody","sessionToken":"$tok"}""")) == null &&
         FxWebChannel.login(msg("fxaccounts:other", "", """{"email":"a@b.c","sessionToken":"$tok"}""")) == null)
     check("fx web: only Mozilla's account pages may talk to the bridge",
-        FxWebChannel.hostAllowed("accounts.firefox.com") && FxWebChannel.hostAllowed("FIREFOX.com.") && !FxWebChannel.hostAllowed("evil.com") &&
-        !FxWebChannel.hostAllowed("firefox.com.evil.com") && !FxWebChannel.hostAllowed("notfirefox.com") && !FxWebChannel.hostAllowed(null))
+        FxWebChannel.hostAllowed("accounts.firefox.com") && FxWebChannel.hostAllowed("ACCOUNTS.firefox.com.") && !FxWebChannel.hostAllowed("evil.com") &&
+        !FxWebChannel.hostAllowed("firefox.com.evil.com") && !FxWebChannel.hostAllowed("notfirefox.com") && !FxWebChannel.hostAllowed(null) &&
+        !FxWebChannel.hostAllowed("firefox.com") && !FxWebChannel.hostAllowed("support.firefox.com") && !FxWebChannel.hostAllowed("evil.accounts.firefox.com"))
     check("fx web: the WebView stays on Mozilla over https",
         FxWebChannel.navigationAllowed("https", "accounts.firefox.com") && FxWebChannel.navigationAllowed("https", "support.mozilla.org") &&
         !FxWebChannel.navigationAllowed("http", "accounts.firefox.com") && !FxWebChannel.navigationAllowed("https", "example.com") &&

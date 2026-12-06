@@ -64,6 +64,7 @@ class SettingsStore(private val context: Context) {
         val NOTIF_SPEED = booleanPreferencesKey("notif_speed")
         val LIVE_UPDATE = booleanPreferencesKey("live_update")
         val POWER_SAVER = booleanPreferencesKey("power_saver")
+        val DEBUG_LOG = booleanPreferencesKey("debug_log")
 
         // Local DoH (update11). The resolver list is ONE newline-separated string, not a set: order is the
         // order they are tried in, and a string set would lose it.
@@ -115,7 +116,7 @@ class SettingsStore(private val context: Context) {
     ).associateBy { it.name }
     private val backupBoolKeys = listOf(
         Keys.KILL_SWITCH, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
-        Keys.LIVE_UPDATE, Keys.POWER_SAVER, Keys.UDP_ENABLED, Keys.MTU_AUTO, Keys.DOH_ON, Keys.DOH_VIA_TOR, Keys.DOH_SERVE_STALE,
+        Keys.LIVE_UPDATE, Keys.POWER_SAVER, Keys.DEBUG_LOG, Keys.UDP_ENABLED, Keys.MTU_AUTO, Keys.DOH_ON, Keys.DOH_VIA_TOR, Keys.DOH_SERVE_STALE,
         Keys.DOH_FOR_DIRECT, Keys.AMOLED, Keys.STORAGE_AUTO, Keys.STORAGE_KEEP_ENGINE, Keys.UI_TAB_LABELS, Keys.UI_HOME_GLOW
     ).associateBy { it.name }
     private val backupIntKeys = listOf(
@@ -198,6 +199,7 @@ class SettingsStore(private val context: Context) {
             notifSpeed = p[Keys.NOTIF_SPEED] ?: true,
             liveUpdate = p[Keys.LIVE_UPDATE] ?: false,
             powerSaver = p[Keys.POWER_SAVER] ?: true,
+            debugLog = p[Keys.DEBUG_LOG] ?: false,
             dohOn = p[Keys.DOH_ON] ?: false,
             dohResolvers = (p[Keys.DOH_RESOLVERS] ?: "").split('\n').map { it.trim() }.filter { it.isNotEmpty() },
             dohViaTor = p[Keys.DOH_VIA_TOR] ?: true,
@@ -320,6 +322,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.NOTIF_SPEED] = current.notifSpeed
             p[Keys.LIVE_UPDATE] = current.liveUpdate
             p[Keys.POWER_SAVER] = current.powerSaver
+            p[Keys.DEBUG_LOG] = current.debugLog
             p[Keys.UDP_ENABLED] = current.udpEnabled
             p[Keys.TUN_ENGINE] = current.tunEngine.stored
             p[Keys.ENGINE_KIND] = current.engineKind.stored

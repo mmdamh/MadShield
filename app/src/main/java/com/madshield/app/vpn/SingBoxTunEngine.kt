@@ -7,6 +7,7 @@ import android.net.TrafficStats
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.madshield.app.core.*
+import com.madshield.app.util.EngineLogFolder
 import com.madshield.app.util.RingLogBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -161,12 +162,13 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
     }
 
     private fun startPump(p: Process) {
+        val folder = EngineLogFolder("[singtun]", { RingLogBuffer.append(it) }, { RingLogBuffer.debug }, android.os.SystemClock::elapsedRealtime)
         Thread {
             try {
                 BufferedReader(InputStreamReader(p.inputStream)).use { reader ->
                     while (true) {
                         val line = reader.readLine() ?: break
-                        RingLogBuffer.append("[singtun] $line")
+                        folder.offer(line) // per-flow error lines are folded unless the Debug log is on (update57)
                         synchronized(tail) {
                             if (tail.size >= TAIL_LINES) tail.removeFirst()
                             tail.addLast(line)
@@ -176,6 +178,7 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
             } catch (_: IOException) {
             }
             val code = try { p.waitFor() } catch (_: InterruptedException) { -1 }
+            folder.flush()
             if (process === p) {
                 RingLogBuffer.append("[singtun] exited unexpectedly with code $code")
                 DiagnosticsHub.recordExit("sing-box TUN engine exited unexpectedly with code $code", synchronized(tail) { tail.toList() })

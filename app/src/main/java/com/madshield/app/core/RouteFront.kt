@@ -155,7 +155,11 @@ class RouteFront(
                 val c = try { s.accept() } catch (_: IOException) { break }
                 if (!slots.tryAcquire()) {
                     closeQuietly(c)
-                    if (nOverLimit.incrementAndGet() == 1L) log("[route] more than $MAX_CLIENTS connections at once: the extra ones are closed")
+                    // update57: said at the 1st, 10th, 100th... refusal (it was the 1st only), so a user who sees apps stall can find the cause here
+                    val n = nOverLimit.incrementAndGet()
+                    if (n == 1L || (n >= 10L && generateSequence(10L) { it * 10 }.takeWhile { it <= n }.any { it == n })) {
+                        log("[route] more than $MAX_CLIENTS connections at once: the extra ones are closed ($n so far)")
+                    }
                     continue
                 }
                 try { pool.execute { try { handle(c) } finally { slots.release() } } } catch (_: Exception) { slots.release(); closeQuietly(c) }
