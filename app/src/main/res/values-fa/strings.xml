@@ -445,6 +445,14 @@
     <string name="diag_udp_dropped_detail">بلاک با قانون %1$d، guard ‏%2$d، ناقص %3$d، بدون upstream/DNS ‏%4$d، صف پر %5$d</string>
     <string name="diag_udp_not_connected">برای دیدن وضعیت UDP وصل شوید.</string>
     <string name="diag_udp_no_counters">شمارنده‌ای نیست: front مسیریابی اجرا نمی‌شود و VPN خودش مستقیم با upstream UDP رد و بدل می‌کند.</string>
+    <string name="diag_udp_test">تست UDP</string>
+    <string name="diag_udp_testing">در حال تست UDP…</string>
+    <string name="diag_udp_test_sub">یک پرس‌وجوی واقعی DNS را با UDP از داخل تونل می‌فرستد (به دو resolver عمومی با IP) و منتظر جواب می‌ماند. فقط با لمس شما اجرا می‌شود.</string>
+    <string name="diag_udp_test_ok">UDP کار می‌کند: جواب DNS از %2$s در %1$d میلی‌ثانیه برگشت.</string>
+    <string name="diag_udp_test_refused7">UDP رد شد (کد %1$d، دستور پشتیبانی نمی‌شود): UDP خاموش است یا زنجیره نمی‌تواند حملش کند، پس UDP برنامه‌ها (QUIC، تماس) کار نمی‌کند.</string>
+    <string name="diag_udp_test_refused">UDP رد شد (کد %1$d).</string>
+    <string name="diag_udp_test_noreply">UDP پذیرفته شد ولی از هیچ‌کدام از دو resolver جوابی نیامد: بسته‌ها بعد از پورت محلی (زنجیره، هسته یا شبکه) گم می‌شوند. QUIC و تماس کار نمی‌کند.</string>
+    <string name="diag_udp_test_error">تست اجرا نشد: پورت تونل جواب نداد. اول وصل شوید.</string>
     <string name="diag_udp_state_off">خاموش: UDP رد می‌شود</string>
     <string name="diag_udp_state_relay">روشن: قانون‌ها روی هر بسته اعمال می‌شود</string>
     <string name="diag_udp_state_direct">روشن: مستقیم به upstream (قانونی برای اعمال نیست)</string>

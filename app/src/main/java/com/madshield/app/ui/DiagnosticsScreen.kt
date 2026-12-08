@@ -91,6 +91,8 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
     var testing by remember { mutableStateOf(false) }
     var signals by remember { mutableStateOf(LogSignals()) }
     var udpView by remember { mutableStateOf<DiagnosticsHub.UdpView?>(null) }
+    var udpTest by remember { mutableStateOf<UdpProbe.Result?>(null) }
+    var udpTesting by remember { mutableStateOf(false) }
     var stabilityLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var runtimeLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -272,6 +274,35 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
                             )
                         )
                     }
+                }
+            }
+            // update59: a real UDP round trip through the tunnel's port, only when tapped.
+            MadDivider()
+            MadPad {
+                Note(stringResource(R.string.diag_udp_test_sub))
+                MadButton(
+                    stringResource(if (udpTesting) R.string.diag_udp_testing else R.string.diag_udp_test),
+                    enabled = !udpTesting && kind == StateKind.CONNECTED, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    onClick = {
+                        scope.launch {
+                            udpTesting = true
+                            val r = withContext(Dispatchers.IO) { UdpProbe.run(TunnelConfig.SOCKS_HOST, port) }
+                            RingLogBuffer.append("[udp] check: " + r.line())
+                            udpTest = r
+                            udpTesting = false
+                        }
+                    }
+                )
+                if (udpTesting) MadProgress(Modifier.fillMaxWidth().padding(top = 12.dp))
+                udpTest?.let { r ->
+                    Note(
+                        when (r.kind) {
+                            UdpProbe.Kind.OK -> stringResource(R.string.diag_udp_test_ok, r.millis, r.resolver)
+                            UdpProbe.Kind.REFUSED -> stringResource(if (r.code == 7) R.string.diag_udp_test_refused7 else R.string.diag_udp_test_refused, r.code)
+                            UdpProbe.Kind.NO_REPLY -> stringResource(R.string.diag_udp_test_noreply)
+                            UdpProbe.Kind.ERROR -> stringResource(R.string.diag_udp_test_error)
+                        }
+                    )
                 }
             }
         }

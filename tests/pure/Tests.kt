@@ -614,6 +614,7 @@ fun dohTests() {
     routeFrontTests()
     refusalBackoffTests()
     udpRelayTests()
+    udpProbeTests()
     insightTests()
     fxTests()
 }
@@ -2859,4 +2860,77 @@ private fun backupTests() {
     check("backup: a restore writes only keys the app knows, each with its own type", store.contains("backupStringKeys[e.key]") && store.contains("backupSetKeys[e.key]") && store.contains("PrefType.LONG -> Unit"))
     check("backup: the usage-running check keeps the service's file safe", java.io.File(System.getenv("MADSHIELD_ROOT") ?: ".", "app/src/main/java/com/madshield/app/core/BackupStore.kt").readText().contains("if (!allowUsage)"))
 
+}
+
+// update59: UdpProbe against a fake SOCKS5 server (loopback only): answers, refuses, or swallows the datagrams.
+fun udpProbeTests() {
+    class Fake(val mode: String) : AutoCloseable {
+        val tcp = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val udp = java.net.DatagramSocket(0, java.net.InetAddress.getByName("127.0.0.1"))
+        @Volatile var datagrams = 0
+        init {
+            Thread {
+                try {
+                    while (true) {
+                        val c = tcp.accept()
+                        Thread {
+                            try {
+                                val i = c.getInputStream(); val o = c.getOutputStream()
+                                val g = ByteArray(3); i.read(g); o.write(byteArrayOf(5, 0)); o.flush()
+                                val req = ByteArray(10); var n = 0
+                                while (n < 10) { val r = i.read(req, n, 10 - n); if (r < 0) return@Thread; n += r }
+                                if (mode == "refuse") { o.write(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0)); o.flush(); c.close(); return@Thread }
+                                val pt = udp.localPort
+                                o.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, (pt shr 8).toByte(), (pt and 0xff).toByte())); o.flush()
+                                while (i.read() >= 0) { }
+                            } catch (_: Exception) { }
+                        }.start()
+                    }
+                } catch (_: Exception) { }
+            }.apply { isDaemon = true }.start()
+            Thread {
+                try {
+                    val buf = ByteArray(1500)
+                    while (true) {
+                        val p = java.net.DatagramPacket(buf, buf.size); udp.receive(p)
+                        datagrams++
+                        if (mode != "answer") continue
+                        val payload = UdpProbe.payloadOf(buf, p.length) ?: continue
+                        val resp = payload.copyOf()
+                        resp[2] = (resp[2].toInt() or 0x80).toByte()       // QR
+                        resp[7] = 1                                          // ANCOUNT = 1
+                        val back = UdpProbe.datagram(byteArrayOf(1, 1, 1, 1), 53, resp)
+                        udp.send(java.net.DatagramPacket(back, back.size, p.socketAddress))
+                    }
+                } catch (_: Exception) { }
+            }.apply { isDaemon = true }.start()
+        }
+        override fun close() { runCatching { tcp.close() }; runCatching { udp.close() } }
+    }
+
+    check("udp probe: request and datagram bytes",
+        UdpProbe.associateRequest().toList() == listOf<Byte>(5, 3, 0, 1, 0, 0, 0, 0, 0, 0) &&
+        UdpProbe.datagram(byteArrayOf(1, 1, 1, 1), 53, byteArrayOf(9)).toList() == listOf<Byte>(0, 0, 0, 1, 1, 1, 1, 1, 0, 53, 9))
+    check("udp probe: payload of a datagram, fragments and junk are refused",
+        UdpProbe.payloadOf(UdpProbe.datagram(byteArrayOf(1, 1, 1, 1), 53, byteArrayOf(7, 8)), 12)!!.toList() == listOf<Byte>(7, 8) &&
+        UdpProbe.payloadOf(byteArrayOf(0, 0, 1, 1, 1, 1, 1, 1, 0, 53, 7), 11) == null && UdpProbe.payloadOf(byteArrayOf(1, 2, 3), 3) == null)
+    check("udp probe: relay address, 'any' means the SOCKS host",
+        UdpProbe.relayAddress(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0x30, 0x39), "127.0.0.1")?.let { it.hostString == "127.0.0.1" && it.port == 12345 } == true &&
+        UdpProbe.relayAddress(byteArrayOf(5, 0, 0, 1, 10, 0, 0, 2, 0, 80), "127.0.0.1")?.hostString == "10.0.0.2" &&
+        UdpProbe.relayAddress(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0), "127.0.0.1") == null)
+
+    Fake("answer").use { f ->
+        val r = UdpProbe.run("127.0.0.1", f.tcp.localPort, null, 800)
+        check("udp probe: an answered query is OK with the first resolver", r.kind == UdpProbe.Kind.OK && r.resolver == "1.1.1.1" && r.line().startsWith("UDP works"))
+    }
+    Fake("refuse").use { f ->
+        val r = UdpProbe.run("127.0.0.1", f.tcp.localPort, null, 800)
+        check("udp probe: code 7 is REFUSED and explains itself", r.kind == UdpProbe.Kind.REFUSED && r.code == 7 && r.line().contains("UDP is off"))
+    }
+    Fake("silent").use { f ->
+        val r = UdpProbe.run("127.0.0.1", f.tcp.localPort, null, 300)
+        check("udp probe: accepted but never answered is NO_REPLY after 4 datagrams", r.kind == UdpProbe.Kind.NO_REPLY && f.datagrams == 4)
+    }
+    val dead = java.net.ServerSocket(0).use { it.localPort }
+    check("udp probe: nothing listening is ERROR", UdpProbe.run("127.0.0.1", dead, null, 300).kind == UdpProbe.Kind.ERROR)
 }

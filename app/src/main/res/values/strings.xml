@@ -447,6 +447,14 @@
     <string name="diag_udp_dropped_detail">Blocked by rule %1$d, guard %2$d, malformed %3$d, no upstream/lookup %4$d, queue full %5$d</string>
     <string name="diag_udp_not_connected">Connect to see what UDP is doing.</string>
     <string name="diag_udp_no_counters">No counters: no routing front runs, so the VPN talks UDP to the upstream itself.</string>
+    <string name="diag_udp_test">Test UDP</string>
+    <string name="diag_udp_testing">Testing UDP…</string>
+    <string name="diag_udp_test_sub">Sends a real DNS query over UDP through the tunnel (to two public resolvers, by IP) and waits for the answer. Runs only when you tap it.</string>
+    <string name="diag_udp_test_ok">UDP works: a DNS answer from %2$s came back in %1$d ms.</string>
+    <string name="diag_udp_test_refused7">UDP refused (code %1$d, command not supported): UDP is switched off or the chain cannot carry it, so no app\'s UDP (QUIC, calls) will work.</string>
+    <string name="diag_udp_test_refused">UDP refused (code %1$d).</string>
+    <string name="diag_udp_test_noreply">UDP was accepted but no answer came back from either resolver: the datagrams are lost after the local port (chain, core or the network). QUIC and calls will not work.</string>
+    <string name="diag_udp_test_error">The check could not run: the tunnel port did not answer. Connect first.</string>
     <string name="diag_udp_state_off">Off: UDP is refused</string>
     <string name="diag_udp_state_relay">On: rules apply to every packet</string>
     <string name="diag_udp_state_direct">On: straight to the upstream (no rules to apply)</string>
