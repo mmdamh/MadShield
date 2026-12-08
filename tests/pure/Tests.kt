@@ -1281,6 +1281,26 @@ fun routeFrontTests() {
         check("wg config: an IPv6 DNS server is not used by an IPv4-only tunnel",
             m((m(MiniJson.parseObject(SingBoxConfig.build(wg1.copy(dns = "fd00::1"), 1823, 1824))!!["dns"])["servers"] as List<*>)[0])["server"] == "1.1.1.1")
 
+        // update58: workers written out for WireGuard only; Go runtime variables per link type
+        check("wg config: endpoint has workers = 2", m((m(MiniJson.parseObject(SingBoxConfig.build(wg1, 1823, 1824))!!)["endpoints"] as List<*>)[0])["workers"].toString().removeSuffix(".0") == "2")
+        check("non-wg config: no workers key", !SingBoxConfig.build(v1, 1823, 1824).contains("\"workers\""))
+        check("goEnv: wireguard gets GOGC=200 and the roomier limit",
+            Chain.goEnv(true) == mapOf("GOMAXPROCS" to "2", "GOMEMLIMIT" to "640MiB", "GOGC" to "200"))
+        check("goEnv: other chains keep 256MiB and no GOGC", Chain.goEnv(false) == mapOf("GOMAXPROCS" to "2", "GOMEMLIMIT" to "256MiB"))
+        check("goEnv: the limit is below the 1 GiB the user named as the top", Chain.GO_MEMORY_LIMIT_WIREGUARD == "640MiB")
+
+        // update58: CPU report text
+        check("cpu report: mbps 1.2 MB over 10 s = 0.96", CpuReport.mbps(1_200_000L, 10_000L)!!.let { Math.abs(it - 0.96) < 1e-9 })
+        check("cpu report: mbps empty window / backwards counter = null", CpuReport.mbps(5L, 0L) == null && CpuReport.mbps(-1L, 1000L) == null)
+        check("cpu report: by process lists those in both samples, in fixed order",
+            CpuReport.byProcess(mapOf("singbox" to 100L, "aether" to 0L), mapOf("singbox" to 400L, "aether" to 600L, "psiphon" to 5L), 60_000L) ==
+                "aether 10.0%, singbox 5.0%")
+        check("cpu report: by process with nothing in common = null", CpuReport.byProcess(mapOf("aether" to 1L), mapOf("singbox" to 2L), 60_000L) == null)
+        check("cpu report: per Mbps divides", CpuReport.perMbps(40.0, 10.0, 2.0) == "2.00 Mbps: engine 20.0, app 5.0, together 25.0 CPU% per Mbps")
+        check("cpu report: tiny traffic is not divided by", CpuReport.perMbps(40.0, 10.0, 0.01).contains("too little traffic"))
+        check("cpu report: unknown traffic", CpuReport.perMbps(40.0, 10.0, null).contains("unknown"))
+        check("cpu report: missing engine sample prints n/a", CpuReport.perMbps(null, 10.0, 1.0) == "1.00 Mbps: engine n/a, app 10.0, together n/a CPU% per Mbps")
+
         // golden files: what the builder writes is exactly what CI hands to the real `sing-box check`
         val root = System.getenv("MADSHIELD_ROOT") ?: "."
         val goldenDir = java.io.File(root, "tests/pure/golden")

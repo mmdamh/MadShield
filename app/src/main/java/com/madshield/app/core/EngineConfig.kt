@@ -59,6 +59,22 @@ object Chain {
     const val GO_MAX_PROCS = "2"
     const val GO_MEMORY_LIMIT = "256MiB"
 
+    /**
+     * update58: the sing-box CHAIN process when the link is WireGuard. Its userspace WireGuard keeps queues of per-packet
+     * buffers, and under the 256 MiB limit the Go GC could run far more often than the traffic needs (the user measured about
+     * twice the CPU per byte against vless). A roomier soft limit (it is only a ceiling) and GOGC=200 (collect when the heap
+     * doubled twice, not once) trade a few MiB for fewer collections. Other chains keep [GO_MEMORY_LIMIT] and the default GOGC.
+     */
+    const val GO_MEMORY_LIMIT_WIREGUARD = "640MiB"
+    const val GO_GC_WIREGUARD = "200"
+
+    /** The Go runtime variables for one sing-box chain process. */
+    fun goEnv(wireGuard: Boolean): Map<String, String> = linkedMapOf<String, String>().apply {
+        put("GOMAXPROCS", GO_MAX_PROCS)
+        put("GOMEMLIMIT", if (wireGuard) GO_MEMORY_LIMIT_WIREGUARD else GO_MEMORY_LIMIT)
+        if (wireGuard) put("GOGC", GO_GC_WIREGUARD)
+    }
+
     /** hev "mapped DNS": answers app DNS locally with fake IPs so no UDP has to cross the chain. */
     const val MAPDNS_ADDRESS = "198.18.0.2"
 

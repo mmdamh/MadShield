@@ -277,6 +277,25 @@ jobs:
           go-version: "1.27"
           cache: false
 
+      # update58: wireguard-go sizes every packet buffer for a 64 KiB datagram although this app's packets are <= ~1232 bytes
+      # (and sing-box hands it one packet at a time), which means needless memory and GC work on the WireGuard chain.
+      # The module is copied out of the module cache (read-only), patched, and swapped in with a `replace`. The script
+      # fails the build unless its target text matches exactly once; the step runs for THIS binary only (not the TUN engine).
+      - name: Patch wireguard-go (smaller packet buffers)
+        working-directory: native/sing-box
+        run: |
+          set -e
+          mod=github.com/sagernet/wireguard-go
+          go mod download "$mod"
+          src="$(go list -m -f '{{.Dir}}' "$mod")"
+          test -d "$src/device"
+          rm -rf "$RUNNER_TEMP/wireguard-go"
+          cp -r "$src" "$RUNNER_TEMP/wireguard-go"
+          chmod -R u+w "$RUNNER_TEMP/wireguard-go"
+          python3 "$GITHUB_WORKSPACE/native/singbox-patches/wireguard-segment/apply.py" "$RUNNER_TEMP/wireguard-go"
+          go mod edit -replace "$mod=$RUNNER_TEMP/wireguard-go"
+          grep -n "wireguard-go" go.mod
+
       # CGO off = a static ELF that runs as-is on Android (same approach as the Psiphon build).
       # The linker flags are the ones sing-box's own release uses (release/LDFLAGS).
       - name: Build sing-box

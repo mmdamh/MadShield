@@ -54,6 +54,7 @@
         }
       ],
       "detour": "warp",
+      "workers": 2,
       "domain_resolver": "dns-warp"
     }
   ],

@@ -459,6 +459,10 @@ class AetherVpnService : VpnService() {
             var lastCpuTicks = 0L
             var lastAppCpuAt = 0L
             var lastAppCpuTicks = 0L
+            // update58: per-process ticks, and the tunnel byte counter at the last two CPU samples (for "CPU% per Mbps")
+            var lastProcTicks: Map<String, Long>? = null
+            var ctrNowTotal = -1L; var ctrNowAt = 0L      // newest counter reading
+            var ctrBaseTotal = -1L; var ctrBaseAt = 0L    // the reading that was newest at the previous CPU sample
             var firstFailAt = 0L
             var healthySince = 0L
             var bridgeRetries = 0
@@ -553,6 +557,7 @@ class AetherVpnService : VpnService() {
                     // while it is off for the idle decision): the same reading feeds the half-open detector, so it costs nothing.
                     val wantCounters = ok && cadence.logCountersEveryTicks > 0 && tick++ % cadence.logCountersEveryTicks == 1
                     val counterRead = idleCounters ?: if (wantCounters) runCatching { tunEngine?.counters() }.getOrNull() else null
+                    if (counterRead != null) { ctrNowTotal = counterRead.txBytes + counterRead.rxBytes; ctrNowAt = android.os.SystemClock.elapsedRealtime() }
                     if (ok && counterRead != null) {
                         // Sending, and nothing comes back for a while (or everything is stale after a wake): ONE real end-to-end
                         // request decides. Budgeted by the supervisor: never concurrent, never more often than once a minute
@@ -591,14 +596,23 @@ class AetherVpnService : VpnService() {
                         val now = android.os.SystemClock.elapsedRealtime()
                         // Screen off / idle: no CPU sampling at all, and the baseline is dropped so the next
                         // sample (screen on again) measures a clean window.
-                        if (!cadence.sampleCpu) { lastCpuAt = 0L; lastAppCpuAt = 0L }
+                        if (!cadence.sampleCpu) { lastCpuAt = 0L; lastAppCpuAt = 0L; lastProcTicks = null; ctrBaseTotal = -1L }
                         else if (now - lastCpuAt >= 60_000L) {
-                            val ticks = engine.cpuTicks()
+                            val procTicks = engine.cpuTicksByProcess()
+                            val ticks = procTicks?.values?.sum()
+                            var enginePct: Double? = null
                             if (ticks != null && lastCpuAt != 0L) {
                                 val pct = CpuSampler.percent(lastCpuTicks, ticks, now - lastCpuAt)
+                                enginePct = pct
                                 RingLogBuffer.appendDebug("[power] engine cpu %.1f%% of one core over the last %ds (screen %s)".format(
                                     pct, (now - lastCpuAt) / 1000, if (isScreenOn()) "on" else "off"))
+                                // update58: which process it is (a sing-box chain next to the core, say)
+                                val base = lastProcTicks
+                                if (procTicks != null && base != null) CpuReport.byProcess(base, procTicks, now - lastCpuAt)?.let {
+                                    RingLogBuffer.appendDebug("[power] cpu by process: $it")
+                                }
                             }
+                            lastProcTicks = procTicks
                             // hev runs INSIDE this app process and the sing-box TUN engine in its own process: to compare the two
                             // engines, add this line to the one above (update24).
                             val appTicks = runCatching { CpuSampler.parseTicks(File("/proc/self/stat").readText()) }.getOrNull()
@@ -606,7 +620,12 @@ class AetherVpnService : VpnService() {
                                 val pct = CpuSampler.percent(lastAppCpuTicks, appTicks, now - lastAppCpuAt)
                                 RingLogBuffer.appendDebug("[power] app cpu %.1f%% of one core over the last %ds (tunnel engine: %s)".format(
                                     pct, (now - lastAppCpuAt) / 1000, tunEngine?.id?.stored ?: "none"))
+                                // update58: CPU related to the traffic of the SAME stretch (the byte counters are read about every 30 s, so
+                                // the window is the one between the counter readings, a few seconds off the CPU window).
+                                val mbps = if (ctrBaseTotal >= 0 && ctrNowAt > ctrBaseAt) CpuReport.mbps(ctrNowTotal - ctrBaseTotal, ctrNowAt - ctrBaseAt) else null
+                                RingLogBuffer.appendDebug("[power] cpu per traffic: " + CpuReport.perMbps(enginePct, pct, mbps))
                             }
+                            if (ctrNowTotal >= 0) { ctrBaseTotal = ctrNowTotal; ctrBaseAt = ctrNowAt }
                             if (appTicks != null) { lastAppCpuTicks = appTicks; lastAppCpuAt = now }
                             if (ticks != null) { lastCpuTicks = ticks; lastCpuAt = now }
                         }

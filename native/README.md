@@ -49,6 +49,11 @@ none). Patches applied by CI, each fails the build unless its target matches exa
   fd over a unix socket (SCM_RIGHTS) whose path is in the environment variable `MADSHIELD_TUN_FD_SOCKET`; sing-box
   receives it, makes it non-blocking and passes it as `tun.Options.FileDescriptor` (sing-tun then skips opening
   `/dev/net/tun` and all netlink work). Without the variable behaviour is upstream's.
+- `singbox-patches/wireguard-segment` (only `libsingbox.so`, the chain; update58): a patch of the Go MODULE
+  `github.com/sagernet/wireguard-go` (not of sing-box). CI copies the module out of the module cache, runs the script and
+  points sing-box's `go.mod` at the copy with `go mod edit -replace`. It sets `MaxSegmentSize` (every packet buffer is that size,
+  one packet at a time in sing-box) from 65535 to 1600; this app's packets are at most about 1232 bytes. The same fork uses
+  1700 for iOS. Not measured on a phone: the aim is less memory and GC work on the WireGuard chain.
 
 ## Firefox VPN core (`libfxvpn.so`)
 

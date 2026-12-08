@@ -57,6 +57,9 @@ object SingBoxConfig {
         val proxy = linkedMapOf<String, Any?>("type" to link.outbound["type"], "tag" to PROXY_TAG)
         for ((k, v) in link.outbound) if (k != "type") proxy[k] = v
         proxy["detour"] = WARP_TAG
+        // update58: the endpoint's packet workers, written out (the default is GOMAXPROCS, which is the same 2) so it never
+        // silently follows a change of the process cap.
+        if (isWireGuard(link)) proxy["workers"] = Chain.GO_MAX_PROCS.toInt()
 
         // A server NAME in a WireGuard link is looked up through WARP too, never by this phone's own resolver.
         if (wireGuard) proxy["domain_resolver"] = DNS_WARP_TAG

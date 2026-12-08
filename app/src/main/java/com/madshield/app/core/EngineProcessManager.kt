@@ -519,8 +519,8 @@ class EngineProcessManager(private val context: Context) {
         pb.environment().apply {
             keys.removeAll { EngineEnvironment.isInherited(it) }
             put("TMPDIR", context.cacheDir.absolutePath)
-            put("GOMAXPROCS", Chain.GO_MAX_PROCS)   // same caps as Psiphon: a burst must not spread over every big core
-            put("GOMEMLIMIT", Chain.GO_MEMORY_LIMIT)
+            // same caps as Psiphon (a burst must not spread over every big core); WireGuard also gets GOGC / a higher limit (update58)
+            putAll(Chain.goEnv(SingBoxConfig.isWireGuard(link)))
         }
         RingLogBuffer.append("[singbox] starting ${link.summary} through the core on 127.0.0.1:$corePort, listening on $listenPort")
         synchronized(singboxTail) { singboxTail.clear() }
@@ -791,23 +791,33 @@ class EngineProcessManager(private val context: Context) {
     }
 
     /** Cumulative CPU ticks (utime+stime) of the engine and its Psiphon child, or null when unavailable. */
-    fun cpuTicks(): Long? {
+    fun cpuTicks(): Long? = cpuTicksByProcess()?.values?.sum()
+
+    /**
+     * update58: the same ticks, per binary ("aether", "psiphon", "singbox", "singtun", "fxvpn"; only those running), so a CPU
+     * complaint can be traced to the process. Null when nothing is running or the native folder is unknown.
+     */
+    fun cpuTicksByProcess(): Map<String, Long>? {
         val dir = nativeDirPath ?: return null
-        val pids = CoreProcessGuard.findOwnPids(
-            setOf(
-                File(dir, EngineEnv.ENGINE_BIN).absolutePath, File(dir, EngineEnv.PSIPHON_BIN).absolutePath,
-                File(dir, EngineEnv.SINGBOX_BIN).absolutePath, File(dir, EngineEnv.SINGTUN_BIN).absolutePath,
-                File(dir, EngineEnv.FXVPN_BIN).absolutePath
-            ),
-            android.os.Process.myPid(), android.os.Process.myUid()
+        val bins = linkedMapOf(
+            "aether" to EngineEnv.ENGINE_BIN, "psiphon" to EngineEnv.PSIPHON_BIN, "singbox" to EngineEnv.SINGBOX_BIN,
+            "singtun" to EngineEnv.SINGTUN_BIN, "fxvpn" to EngineEnv.FXVPN_BIN
         )
-        if (pids.isEmpty()) return null
-        var total = 0L
-        for (pid in pids) {
-            val text = try { File("/proc/$pid/stat").readText() } catch (_: IOException) { continue }
-            total += CpuSampler.parseTicks(text) ?: 0L
+        val out = linkedMapOf<String, Long>()
+        for ((name, bin) in bins) {
+            val pids = CoreProcessGuard.findOwnPids(
+                setOf(File(dir, bin).absolutePath), android.os.Process.myPid(), android.os.Process.myUid()
+            )
+            var total = 0L
+            var seen = false
+            for (pid in pids) {
+                val text = try { File("/proc/$pid/stat").readText() } catch (_: IOException) { continue }
+                total += CpuSampler.parseTicks(text) ?: 0L
+                seen = true
+            }
+            if (seen) out[name] = total
         }
-        return total
+        return if (out.isEmpty()) null else out
     }
 
     /** A one-line, human-readable reason the engine is not running, or null if there is none. */
