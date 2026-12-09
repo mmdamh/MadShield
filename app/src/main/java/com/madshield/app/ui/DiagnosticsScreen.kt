@@ -63,7 +63,9 @@ import java.util.Locale
  * or tokens unless the user turns the redacted log tail on, and even then it passes the redactor.
  */
 @Composable
-fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, onBack: () -> Unit) {
+fun DiagnosticsScreen(
+    config: EngineConfig, connectionState: ConnectionState, onUpdate: ((EngineConfig) -> EngineConfig) -> Unit, onBack: () -> Unit
+) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val foreground by rememberIsForeground()
@@ -93,6 +95,9 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
     var udpView by remember { mutableStateOf<DiagnosticsHub.UdpView?>(null) }
     var udpTest by remember { mutableStateOf<UdpProbe.Result?>(null) }
     var udpTesting by remember { mutableStateOf(false) }
+    var mtuTest by remember { mutableStateOf<MtuProbe.Result?>(null) }
+    var mtuTesting by remember { mutableStateOf(false) }
+    var mtuSaved by remember { mutableStateOf(false) }
     var stabilityLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var runtimeLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -303,6 +308,60 @@ fun DiagnosticsScreen(config: EngineConfig, connectionState: ConnectionState, on
                             UdpProbe.Kind.ERROR -> stringResource(R.string.diag_udp_test_error)
                         }
                     )
+                }
+            }
+            // update60: the biggest datagram the WARP tunnel carries, measured, only when tapped.
+            MadDivider()
+            MadPad {
+                val running = active ?: config
+                Note(stringResource(R.string.diag_mtu_test_sub))
+                MadButton(
+                    stringResource(if (mtuTesting) R.string.diag_mtu_testing else R.string.diag_mtu_test),
+                    enabled = !mtuTesting && kind == StateKind.CONNECTED && ActiveCore.port > 0 && running.engineKind != EngineKind.FIREFOX,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    onClick = {
+                        scope.launch {
+                            mtuTesting = true
+                            mtuSaved = false
+                            val tunnelMtu = running.effectiveMtu
+                            val r = withContext(Dispatchers.IO) { MtuProbe.run(TunnelConfig.SOCKS_HOST, ActiveCore.port, tunnelMtu) }
+                            RingLogBuffer.append("[mtu] " + r.line())
+                            mtuTest = r
+                            mtuTesting = false
+                        }
+                    }
+                )
+                if (mtuTesting) MadProgress(Modifier.fillMaxWidth().padding(top = 12.dp))
+                mtuTest?.let { r ->
+                    Note(
+                        when (r.kind) {
+                            MtuProbe.Kind.OK ->
+                                if (r.wgMtu > 0) stringResource(R.string.diag_mtu_ok, r.maxPayload, r.wgMtu)
+                                else stringResource(R.string.diag_mtu_ok_low, r.maxPayload)
+                            MtuProbe.Kind.REFUSED -> stringResource(R.string.diag_mtu_refused, r.code)
+                            MtuProbe.Kind.NO_UDP -> stringResource(R.string.diag_mtu_no_udp)
+                            MtuProbe.Kind.NOT_PADDABLE -> stringResource(R.string.diag_mtu_not_paddable)
+                            MtuProbe.Kind.ERROR -> stringResource(R.string.diag_mtu_error)
+                        }
+                    )
+                    if (r.kind == MtuProbe.Kind.OK && r.ceiling) {
+                        Note(stringResource(R.string.diag_mtu_ceiling, r.tunnelMtu - 28))
+                        if (running.protocol == Protocol.MASQUE_H2 && running.mtu < CoreChoices.MAX_MTU) {
+                            MadButton(
+                                stringResource(R.string.diag_mtu_use_warp, CoreChoices.MAX_MTU), enabled = !mtuSaved,
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                onClick = { onUpdate { it.copy(mtu = CoreChoices.MAX_MTU) }; mtuSaved = true }
+                            )
+                        }
+                    }
+                    if (r.kind == MtuProbe.Kind.OK && r.wgMtu > 0 && running.effectiveChain == PrivacyChain.SINGBOX) {
+                        MadButton(
+                            stringResource(R.string.diag_mtu_use_wg, r.wgMtu), enabled = !mtuSaved && config.wgMtu != r.wgMtu,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            onClick = { onUpdate { it.copy(wgMtu = r.wgMtu) }; mtuSaved = true }
+                        )
+                    }
+                    if (mtuSaved) Note(stringResource(R.string.diag_mtu_saved))
                 }
             }
         }

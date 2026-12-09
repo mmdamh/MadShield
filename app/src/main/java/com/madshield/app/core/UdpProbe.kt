@@ -130,7 +130,7 @@ object UdpProbe {
         }
     }
 
-    private fun readFully(input: java.io.InputStream, buf: ByteArray) {
+    internal fun readFully(input: java.io.InputStream, buf: ByteArray) {
         var got = 0
         while (got < buf.size) {
             val n = input.read(buf, got, buf.size - got)

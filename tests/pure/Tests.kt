@@ -615,6 +615,7 @@ fun dohTests() {
     refusalBackoffTests()
     udpRelayTests()
     udpProbeTests()
+    mtuProbeTests()
     insightTests()
     fxTests()
 }
@@ -1284,6 +1285,12 @@ fun routeFrontTests() {
 
         // update58: workers written out for WireGuard only; Go runtime variables per link type
         check("wg config: endpoint has workers = 2", m((m(MiniJson.parseObject(SingBoxConfig.build(wg1, 1823, 1824))!!)["endpoints"] as List<*>)[0])["workers"].toString().removeSuffix(".0") == "2")
+        run {
+            fun mtuOf(json: String) = m((m(MiniJson.parseObject(json)!!)["endpoints"] as List<*>)[0])["mtu"].toString().removeSuffix(".0")
+            check("wg config: wgMtu replaces the link's MTU, 0 keeps it, out-of-range values are clamped",
+                mtuOf(SingBoxConfig.build(wg1, 1823, 1824)) == "1200" && mtuOf(SingBoxConfig.build(wg1, 1823, 1824, wgMtu = 1420)) == "1420" &&
+                mtuOf(SingBoxConfig.build(wg1, 1823, 1824, wgMtu = 9000)) == "1420" && mtuOf(SingBoxConfig.build(wg1, 1823, 1824, wgMtu = 500)) == "1000")
+        }
         check("non-wg config: no workers key", !SingBoxConfig.build(v1, 1823, 1824).contains("\"workers\""))
         check("goEnv: wireguard gets GOGC=200 and the roomier limit",
             Chain.goEnv(true) == mapOf("GOMAXPROCS" to "2", "GOMEMLIMIT" to "640MiB", "GOGC" to "200"))
@@ -2933,4 +2940,107 @@ fun udpProbeTests() {
     }
     val dead = java.net.ServerSocket(0).use { it.localPort }
     check("udp probe: nothing listening is ERROR", UdpProbe.run("127.0.0.1", dead, null, 300).kind == UdpProbe.Kind.ERROR)
+}
+
+/** update60: the MTU test, against a fake SOCKS5 server that answers only datagrams up to a size, or only some kinds of query. */
+fun mtuProbeTests() {
+    class Fake(val mode: String, val maxLen: Int = 5000) : AutoCloseable {
+        val tcp = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val udp = java.net.DatagramSocket(0, java.net.InetAddress.getByName("127.0.0.1"))
+        init {
+            Thread {
+                try {
+                    while (true) {
+                        val c = tcp.accept()
+                        Thread {
+                            try {
+                                val i = c.getInputStream(); val o = c.getOutputStream()
+                                val g = ByteArray(3); i.read(g); o.write(byteArrayOf(5, 0)); o.flush()
+                                val req = ByteArray(10); var n = 0
+                                while (n < 10) { val r = i.read(req, n, 10 - n); if (r < 0) return@Thread; n += r }
+                                if (mode == "refuse") { o.write(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0)); o.flush(); c.close(); return@Thread }
+                                val pt = udp.localPort
+                                o.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, (pt shr 8).toByte(), (pt and 0xff).toByte())); o.flush()
+                                while (i.read() >= 0) { }
+                            } catch (_: Exception) { }
+                        }.start()
+                    }
+                } catch (_: Exception) { }
+            }.apply { isDaemon = true }.start()
+            Thread {
+                try {
+                    val buf = ByteArray(1600)
+                    while (true) {
+                        val p = java.net.DatagramPacket(buf, buf.size); udp.receive(p)
+                        if (mode == "silent") continue
+                        val payload = UdpProbe.payloadOf(buf, p.length) ?: continue
+                        if (payload.size > maxLen) continue
+                        val hasOpt = payload[11].toInt() == 1
+                        var qEnd = 12; while (payload[qEnd].toInt() != 0) qEnd += 1 + (payload[qEnd].toInt() and 0xff)
+                        val optCode = if (hasOpt) ((payload[qEnd + 1 + 4 + 11].toInt() and 0xff) shl 8) or (payload[qEnd + 1 + 4 + 12].toInt() and 0xff) else 0
+                        if (mode == "plain-only" && hasOpt) continue
+                        if (mode == "local-only" && optCode == 12) continue
+                        val resp = payload.copyOf()
+                        resp[2] = (resp[2].toInt() or 0x80).toByte()
+                        resp[7] = 1
+                        val back = UdpProbe.datagram(byteArrayOf(1, 1, 1, 1), 53, resp)
+                        udp.send(java.net.DatagramPacket(back, back.size, p.socketAddress))
+                    }
+                } catch (_: Exception) { }
+            }.apply { isDaemon = true }.start()
+        }
+        override fun close() { runCatching { tcp.close() }; runCatching { udp.close() } }
+    }
+
+    val q = MtuProbe.paddedQuery("cloudflare.com", 0x1234, 900)
+    check("mtu probe: a padded query has exactly the asked size, an OPT record and the same id",
+        q.size == 900 && q[11].toInt() == 1 && q[0].toInt() == 0x12 && q[1].toInt() == 0x34 && MtuProbe.paddedQuery("cloudflare.com", 1, 10).size == DnsProbe.buildQuery("cloudflare.com", 1).size + 15)
+    check("mtu probe: the OPT record's lengths add up",
+        run {
+            val plain = DnsProbe.buildQuery("cloudflare.com", 1).size
+            val rdlen = ((q[plain + 9].toInt() and 0xff) shl 8) or (q[plain + 10].toInt() and 0xff)
+            val optLen = ((q[plain + 13].toInt() and 0xff) shl 8) or (q[plain + 14].toInt() and 0xff)
+            plain + 11 + rdlen == q.size && rdlen == optLen + 4 && ((q[plain + 11].toInt() and 0xff) shl 8 or (q[plain + 12].toInt() and 0xff)) == 12
+        })
+    check("mtu probe: the search finds the edge, a ceiling and a floor",
+        MtuProbe.search(600, 1252) { it <= 1100 }.let { it in 1096..1100 } &&
+        MtuProbe.search(600, 1252) { true } == 1252 && MtuProbe.search(600, 1252) { false } in 600..604)
+    check("mtu probe: limits and the WireGuard MTU that fits",
+        MtuProbe.limitFor(1280) == 1252 && MtuProbe.limitFor(1500) == 1472 && MtuProbe.limitFor(1600) == 1472 &&
+        MtuProbe.wgMtuFor(1472) == 1420 && MtuProbe.wgMtuFor(1252) == 1200 && MtuProbe.wgMtuFor(1100) == 1040 && MtuProbe.wgMtuFor(1000) == 0)
+
+    Fake("answer", maxLen = 1300).use { f ->
+        val r = MtuProbe.run("127.0.0.1", f.tcp.localPort, 1500, null, 300)
+        check("mtu probe: finds the largest size that is answered", r.kind == MtuProbe.Kind.OK && r.maxPayload in 1296..1300 && !r.ceiling && r.wgMtu == 1240)
+    }
+    Fake("answer").use { f ->
+        val r = MtuProbe.run("127.0.0.1", f.tcp.localPort, 1280, null, 300)
+        check("mtu probe: reaching the tunnel's own limit is a ceiling", r.kind == MtuProbe.Kind.OK && r.maxPayload == 1252 && r.ceiling && r.wgMtu == 1200)
+    }
+    Fake("local-only", maxLen = 1100).use { f ->
+        val r = MtuProbe.run("127.0.0.1", f.tcp.localPort, 1500, null, 300)
+        check("mtu probe: when the padding option is not answered a local-use option is tried", r.kind == MtuProbe.Kind.OK && r.maxPayload in 1096..1100)
+    }
+    Fake("plain-only").use { f ->
+        val r = MtuProbe.run("127.0.0.1", f.tcp.localPort, 1500, null, 300)
+        check("mtu probe: plain DNS answered but padded queries not is NOT_PADDABLE", r.kind == MtuProbe.Kind.NOT_PADDABLE)
+    }
+    Fake("silent").use { f ->
+        val r = MtuProbe.run("127.0.0.1", f.tcp.localPort, 1500, null, 200)
+        check("mtu probe: nothing answered is NO_UDP", r.kind == MtuProbe.Kind.NO_UDP)
+    }
+    Fake("refuse").use { f ->
+        val r = MtuProbe.run("127.0.0.1", f.tcp.localPort, 1500, null, 300)
+        check("mtu probe: code 7 is REFUSED", r.kind == MtuProbe.Kind.REFUSED && r.code == 7)
+    }
+    val dead = java.net.ServerSocket(0).use { it.localPort }
+    check("mtu probe: nothing listening is ERROR, a tiny tunnel MTU is ERROR", MtuProbe.run("127.0.0.1", dead, 1500, null, 200).kind == MtuProbe.Kind.ERROR &&
+        MtuProbe.run("127.0.0.1", dead, 500, null, 200).kind == MtuProbe.Kind.ERROR)
+
+    // the WireGuard MTU setting
+    val h2 = EngineConfig(engineKind = EngineKind.WARP, protocol = Protocol.MASQUE_H2, mtu = 1500)
+    check("wg mtu: MASQUE over HTTP/2 may use 1500, over HTTP/3 it stays capped at 1400",
+        h2.effectiveMtu == 1500 && h2.copy(protocol = Protocol.MASQUE_H3).effectiveMtu == 1400)
+    val sb = h2.copy(privacyChain = PrivacyChain.SINGBOX)
+    check("wg mtu: it asks for a reconnect with a custom chain only", sb.restartKey() != sb.copy(wgMtu = 1420).restartKey() && h2.restartKey() == h2.copy(wgMtu = 1420).restartKey())
 }

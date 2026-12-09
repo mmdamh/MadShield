@@ -106,7 +106,16 @@ object CoreChoices {
 
     const val MIN_MTU = 1280
     const val DEFAULT_MTU = 1280
-    const val MAX_MTU = 1420
+    const val MAX_MTU = 1500
+
+    /**
+     * update60: the MTU of a WireGuard link in the custom chain. 0 = the link's own value, never above [WG_MTU_DEFAULT]
+     * (the old fixed cap); a number here replaces it. A WG packet is the inner MTU + 32 bytes, and it travels as a UDP
+     * datagram inside the WARP tunnel (+28 bytes of UDP/IP), so the WARP MTU must be at least this + 60.
+     */
+    const val WG_MTU_DEFAULT = 1200
+    const val WG_MTU_MIN = 1000
+    const val WG_MTU_MAX = 1420
 
     /**
      * Foxy carries only TCP (one TLS stream per connection), and hev ends every TCP flow inside the phone, so the tunnel's
@@ -155,6 +164,9 @@ data class EngineConfig(
     // Foxy uses [foxyMtu]. Off = [mtu] for every engine, as before.
     val mtuAuto: Boolean = true,
     val foxyMtu: Int = CoreChoices.FOXY_DEFAULT_MTU,
+
+    // update60: MTU of a WireGuard link in the custom chain; 0 = the link's own value (capped at 1200). See CoreChoices.WG_MTU_MIN.
+    val wgMtu: Int = 0,
 
     // Let the core replace a dead tunnel by itself (AETHER_QUICK_RECONNECT).
     val quickReconnect: Boolean = true,
@@ -296,6 +308,8 @@ data class EngineConfig(
             val cap = when (protocol) {
                 Protocol.GOOL, Protocol.GOOL_CLASSIC -> 1360
                 Protocol.WIREGUARD -> 1420
+                // MASQUE over HTTP/2 rides a TCP stream: a big inner packet is split by TCP, not dropped, so the full 1500 is allowed
+                Protocol.MASQUE_H2 -> 1500
                 else -> 1400
             }
             return mtu.coerceIn(CoreChoices.MIN_MTU, cap)

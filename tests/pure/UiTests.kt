@@ -57,4 +57,5 @@ fun uiOptionTests() {
     check("mtu: changing the WARP size does not ask Foxy to reconnect", fx.restartKey() == fx.copy(mtu = 1400).restartKey())
     check("mtu: changing the Foxy size asks Foxy to reconnect", fx.restartKey() != fx.copy(foxyMtu = 1400).restartKey())
     check("mtu: both new keys are part of the backup", lists.contains("Keys.MTU_AUTO") && lists.contains("Keys.MTU_FOXY"))
+    check("mtu: the WireGuard chain MTU is part of the backup", lists.contains("Keys.WG_MTU"))
 }

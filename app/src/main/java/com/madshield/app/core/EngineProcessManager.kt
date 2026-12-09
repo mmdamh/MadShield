@@ -112,6 +112,8 @@ class EngineProcessManager(private val context: Context) {
     @Volatile private var singboxBinFile: File? = null
     @Volatile private var singboxCorePort: Int = 0
     @Volatile private var chainLinkRaw: String? = null
+    /** update60: the WireGuard chain MTU of the running connection (0 = the link's own), kept for a link swap. */
+    @Volatile private var chainWgMtu: Int = 0
     private val chainLock = Any()
     /** Bumped by every start() and stop(): a swap that sees it change knows the engine was restarted or stopped under it. */
     @Volatile private var generation = 0
@@ -299,6 +301,8 @@ class EngineProcessManager(private val context: Context) {
         }
 
         val sbLink = singboxLink
+        chainWgMtu = config.wgMtu
+        ActiveCore.port = plan.corePort
         if (sbLink != null) {
             try {
                 startSingBox(singboxBin, sbLink, chainLink ?: "", corePort = plan.corePort, listenPort = plan.chainPort ?: config.socksPort)
@@ -510,7 +514,7 @@ class EngineProcessManager(private val context: Context) {
      * under: when start()/stop() ran meanwhile the new process is killed again and null is returned.
      */
     private fun launchSingBox(bin: File, link: LinkParse.Ok, corePort: Int, listenPort: Int, gen: Int?): Process? {
-        val json = SingBoxConfig.build(link, corePort, listenPort)
+        val json = SingBoxConfig.build(link, corePort, listenPort, wgMtu = chainWgMtu)
         val dir = File(context.cacheDir, "singbox").also { it.mkdirs() }
         // The configuration (it holds your UUID / password) goes in through STDIN: it is never written to a file.
         val pb = ProcessBuilder(bin.absolutePath, "run", "-c", "stdin", "-D", dir.absolutePath, "--disable-color")

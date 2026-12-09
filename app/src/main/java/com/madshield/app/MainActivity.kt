@@ -303,7 +303,7 @@ class MainActivity : ComponentActivity() {
                     }
                     composable("backup") { BackupScreen(settingsStore, onBack = { nav.popBackStack() }) }
                     composable("diagnostics") {
-                        DiagnosticsScreen(config, connectionState, onBack = { nav.popBackStack() })
+                        DiagnosticsScreen(config, connectionState, { t -> updateConfig(t) }, onBack = { nav.popBackStack() })
                     }
                 }
                 permPrompt?.let { kind -> PermissionDialog(kind, onAllow = { permissionAllow() }, onLater = { permissionLater() }) }

@@ -57,6 +57,7 @@ class SettingsStore(private val context: Context) {
         val MTU = intPreferencesKey("mtu")
         val MTU_AUTO = booleanPreferencesKey("mtu_auto")
         val MTU_FOXY = intPreferencesKey("mtu_foxy")
+        val WG_MTU = intPreferencesKey("wg_mtu")
         val QUICK_RECONNECT = booleanPreferencesKey("quick_reconnect")
         val CHAIN = stringPreferencesKey("privacy_chain")
         val PSIPHON_REGION = stringPreferencesKey("psiphon_region")
@@ -120,7 +121,7 @@ class SettingsStore(private val context: Context) {
         Keys.DOH_FOR_DIRECT, Keys.AMOLED, Keys.STORAGE_AUTO, Keys.STORAGE_KEEP_ENGINE, Keys.UI_TAB_LABELS, Keys.UI_HOME_GLOW
     ).associateBy { it.name }
     private val backupIntKeys = listOf(
-        Keys.MTU, Keys.MTU_FOXY, Keys.CUSTOM_COLOR, Keys.STORAGE_DAYS, Keys.UI_DESIGN, Keys.UI_CORNER, Keys.UI_TEXT_SCALE
+        Keys.MTU, Keys.MTU_FOXY, Keys.WG_MTU, Keys.CUSTOM_COLOR, Keys.STORAGE_DAYS, Keys.UI_DESIGN, Keys.UI_CORNER, Keys.UI_TEXT_SCALE
     ).associateBy { it.name }
     private val backupSetKeys = listOf(Keys.DNS, Keys.DIRECT_RULES, Keys.BLOCK_RULES, Keys.SELECTED_PACKAGES).associateBy { it.name }
 
@@ -192,6 +193,7 @@ class SettingsStore(private val context: Context) {
             mtu = (p[Keys.MTU] ?: CoreChoices.DEFAULT_MTU).coerceIn(CoreChoices.MIN_MTU, CoreChoices.MAX_MTU),
             mtuAuto = p[Keys.MTU_AUTO] ?: true,
             foxyMtu = (p[Keys.MTU_FOXY] ?: CoreChoices.FOXY_DEFAULT_MTU).coerceIn(CoreChoices.MIN_MTU, CoreChoices.FOXY_MAX_MTU),
+            wgMtu = (p[Keys.WG_MTU] ?: 0).let { if (it <= 0) 0 else it.coerceIn(CoreChoices.WG_MTU_MIN, CoreChoices.WG_MTU_MAX) },
             quickReconnect = p[Keys.QUICK_RECONNECT] ?: true,
             privacyChain = PrivacyChain.fromStored(p[Keys.CHAIN]),
             psiphonRegion = Chain.normalizeRegion(p[Keys.PSIPHON_REGION]),
@@ -316,6 +318,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.MTU] = current.mtu.coerceIn(CoreChoices.MIN_MTU, CoreChoices.MAX_MTU)
             p[Keys.MTU_AUTO] = current.mtuAuto
             p[Keys.MTU_FOXY] = current.foxyMtu.coerceIn(CoreChoices.MIN_MTU, CoreChoices.FOXY_MAX_MTU)
+            p[Keys.WG_MTU] = if (current.wgMtu <= 0) 0 else current.wgMtu.coerceIn(CoreChoices.WG_MTU_MIN, CoreChoices.WG_MTU_MAX)
             p[Keys.QUICK_RECONNECT] = current.quickReconnect
             p[Keys.CHAIN] = current.privacyChain.name
             p[Keys.PERF] = CoreChoices.perfOrDefault(current.perfProfile)

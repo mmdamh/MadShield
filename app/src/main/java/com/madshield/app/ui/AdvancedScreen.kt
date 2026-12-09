@@ -22,9 +22,11 @@ import com.madshield.app.core.CoreChoices
 import com.madshield.app.core.EngineConfig
 import com.madshield.app.core.EngineKind
 import com.madshield.app.core.MasqueSni
+import com.madshield.app.core.PrivacyChain
 import com.madshield.app.core.TlsPreset
 import com.madshield.app.core.TunEngineId
 import com.madshield.app.ui.components.MadButton
+import com.madshield.app.ui.components.MadButtonKind
 import com.madshield.app.ui.components.MadChips
 import com.madshield.app.ui.components.MadDivider
 import com.madshield.app.ui.components.MadFold
@@ -132,6 +134,10 @@ private fun EngineGroup(config: EngineConfig, onUpdate: ((EngineConfig) -> Engin
                 MadNotice(stringResource(R.string.mtu_capped, config.effectiveMtu), Modifier.padding(top = 8.dp), tone = MadTone.Warn)
             }
             MadMore(stringResource(if (config.mtuAuto) R.string.mtu_smart_note else R.string.mtu_help), Modifier.padding(top = 4.dp))
+            if (config.effectiveChain == PrivacyChain.SINGBOX) {
+                Spacer(Modifier.height(12.dp))
+                WgMtuSlider(config.wgMtu) { v -> onUpdate { it.copy(wgMtu = v) } }
+            }
         }
     }
 }
@@ -151,6 +157,31 @@ private fun MtuSlider(label: Int, stored: Int, max: Int, onSave: (Int) -> Unit) 
         steps = (max - CoreChoices.MIN_MTU) / 10 - 1,
         onFinished = { onSave(((v / 10f).roundToInt() * 10).coerceIn(CoreChoices.MIN_MTU, max)) }
     )
+}
+
+/**
+ * update60: MTU of a WireGuard link in the custom chain. 0 (the stored default) means "the link's own value, at most 1200".
+ * Local while dragging, saved once on release; the button puts the default back.
+ */
+@Composable
+private fun WgMtuSlider(stored: Int, onSave: (Int) -> Unit) {
+    var v by remember(stored) { mutableFloatStateOf((if (stored > 0) stored else CoreChoices.WG_MTU_DEFAULT).toFloat()) }
+    var touched by remember(stored) { mutableStateOf(false) }
+    Text(
+        if (stored <= 0 && !touched) stringResource(R.string.mtu_wg_default) else stringResource(R.string.mtu_wg, v.roundToInt()),
+        style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink,
+        modifier = Modifier.padding(bottom = 4.dp)
+    )
+    MadSlider(
+        value = v, onChange = { v = it; touched = true },
+        range = CoreChoices.WG_MTU_MIN.toFloat()..CoreChoices.WG_MTU_MAX.toFloat(),
+        steps = (CoreChoices.WG_MTU_MAX - CoreChoices.WG_MTU_MIN) / 10 - 1,
+        onFinished = { onSave(((v / 10f).roundToInt() * 10).coerceIn(CoreChoices.WG_MTU_MIN, CoreChoices.WG_MTU_MAX)) }
+    )
+    if (stored > 0) {
+        MadButton(stringResource(R.string.mtu_wg_reset), onClick = { onSave(0) }, modifier = Modifier.padding(top = 4.dp), kind = MadButtonKind.Tinted)
+    }
+    MadMore(stringResource(R.string.mtu_wg_help), Modifier.padding(top = 4.dp))
 }
 
 /** update19: TLS look and MASQUE server name. Folded and off by default. */

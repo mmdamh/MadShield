@@ -51,7 +51,8 @@ object SingBoxConfig {
         else -> "v4"
     }
 
-    fun build(link: LinkParse.Ok, corePort: Int, listenPort: Int, logLevel: String = "warn"): String {
+    /** [wgMtu] > 0 replaces the MTU of a WireGuard link (update60); 0 keeps the link's own, already capped value. */
+    fun build(link: LinkParse.Ok, corePort: Int, listenPort: Int, logLevel: String = "warn", wgMtu: Int = 0): String {
         require(corePort in 1..65535 && listenPort in 1..65535) { "bad port" }
         val wireGuard = isWireGuard(link)
         val proxy = linkedMapOf<String, Any?>("type" to link.outbound["type"], "tag" to PROXY_TAG)
@@ -60,6 +61,7 @@ object SingBoxConfig {
         // update58: the endpoint's packet workers, written out (the default is GOMAXPROCS, which is the same 2) so it never
         // silently follows a change of the process cap.
         if (isWireGuard(link)) proxy["workers"] = Chain.GO_MAX_PROCS.toInt()
+        if (isWireGuard(link) && wgMtu > 0) proxy["mtu"] = wgMtu.coerceIn(CoreChoices.WG_MTU_MIN, CoreChoices.WG_MTU_MAX)
 
         // A server NAME in a WireGuard link is looked up through WARP too, never by this phone's own resolver.
         if (wireGuard) proxy["domain_resolver"] = DNS_WARP_TAG

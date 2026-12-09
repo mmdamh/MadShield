@@ -41,7 +41,9 @@ data class RestartKey(
     val dohForDirect: Boolean,
     val masqueSni: String,
     val tlsPreset: TlsPreset,
-    val tunEngine: TunEngineId
+    val tunEngine: TunEngineId,
+    /** Only meaningful with a custom sing-box chain; 0 otherwise, so a stored value never asks for a reconnect by itself. */
+    val wgMtu: Int
 )
 
 fun EngineConfig.restartKey(): RestartKey {
@@ -68,6 +70,7 @@ fun EngineConfig.restartKey(): RestartKey {
         doh = if (dohActive) dohResolvers else null,
         dohViaTor = dohEnabled && dohViaTor, dohServeStale = dohEnabled && dohServeStale, dohForDirect = dohEnabled && dohForDirect,
         masqueSni = if (foxy) "" else masqueSni, tlsPreset = if (foxy) TlsPreset.DEFAULT else tlsPreset,
-        tunEngine = tunEngine
+        tunEngine = tunEngine,
+        wgMtu = if (effectiveChain == PrivacyChain.SINGBOX) wgMtu else 0
     )
 }
