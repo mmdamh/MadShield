@@ -43,7 +43,9 @@ data class RestartKey(
     val tlsPreset: TlsPreset,
     val tunEngine: TunEngineId,
     /** Only meaningful with a custom sing-box chain; 0 otherwise, so a stored value never asks for a reconnect by itself. */
-    val wgMtu: Int
+    val wgMtu: Int,
+    /** update61: a UDP switch only needs a reconnect when the sing-box TUN engine (not a front) carries the refusal. */
+    val tunRejectsUdp: Boolean
 )
 
 fun EngineConfig.restartKey(): RestartKey {
@@ -71,6 +73,7 @@ fun EngineConfig.restartKey(): RestartKey {
         dohViaTor = dohEnabled && dohViaTor, dohServeStale = dohEnabled && dohServeStale, dohForDirect = dohEnabled && dohForDirect,
         masqueSni = if (foxy) "" else masqueSni, tlsPreset = if (foxy) TlsPreset.DEFAULT else tlsPreset,
         tunEngine = tunEngine,
-        wgMtu = if (effectiveChain == PrivacyChain.SINGBOX) wgMtu else 0
+        wgMtu = if (effectiveChain == PrivacyChain.SINGBOX) wgMtu else 0,
+        tunRejectsUdp = tunRejectsUdp
     )
 }

@@ -93,7 +93,7 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
         } catch (e: IllegalArgumentException) {
             return@withContext StartResult.Failed("sing-box TUN engine: ${e.message}")
         }
-        val json = SingBoxTunConfig.render(config.effectiveMtu, config.socksPort, config.mappedDnsActive)
+        val json = SingBoxTunConfig.render(config.effectiveMtu, config.socksPort, config.mappedDnsActive, config.tunRejectsUdp)
         val server = TunFdServer(socketPath)
         try {
             server.open()

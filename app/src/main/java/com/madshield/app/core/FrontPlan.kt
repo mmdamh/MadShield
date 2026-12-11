@@ -12,8 +12,8 @@ package com.madshield.app.core
  *       Psiphon/Tor: hev -> front -> chain (CHAIN_PORT) -> core          UDP is refused (these chains carry TCP only)
  *
  * The front is on when local DoH is active (it must see every name), when a chain is on and routing rules exist
- * (the core would otherwise never see app traffic), or when UDP is switched OFF (only the front can refuse a
- * UDP ASSOCIATE; hev has no "no UDP" mode).
+ * (the core would otherwise never see app traffic), or when UDP is switched OFF with the hev engine (only the front can
+ * refuse a UDP ASSOCIATE; hev has no "no UDP" mode. The sing-box TUN engine refuses UDP itself, update61).
  */
 data class FrontPlan(
     val frontOn: Boolean,
@@ -39,8 +39,15 @@ data class FrontPlan(
     val localDoh: Boolean
 ) {
     companion object {
-        fun of(chain: PrivacyChain, dohActive: Boolean, rulesNonEmpty: Boolean, publicPort: Int, udpEnabled: Boolean = true): FrontPlan {
-            val front = dohActive || (chain != PrivacyChain.NONE && rulesNonEmpty) || !udpEnabled
+        /**
+         * [engineRejectsUdp] (update61): the tunnel engine itself refuses UDP (the sing-box TUN engine has a reject rule), so
+         * switching UDP off does not need the front to answer ASSOCIATE with code 7. Only the hev engine needs that.
+         */
+        fun of(
+            chain: PrivacyChain, dohActive: Boolean, rulesNonEmpty: Boolean, publicPort: Int, udpEnabled: Boolean = true,
+            engineRejectsUdp: Boolean = false
+        ): FrontPlan {
+            val front = dohActive || (chain != PrivacyChain.NONE && rulesNonEmpty) || (!udpEnabled && !engineRejectsUdp)
             val corePort = if (chain == PrivacyChain.NONE && !front) publicPort else Chain.UNDERLAY_PORT
             val chainPort = when {
                 chain == PrivacyChain.NONE -> null

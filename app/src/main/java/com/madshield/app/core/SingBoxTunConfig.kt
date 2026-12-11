@@ -26,7 +26,8 @@ object SingBoxTunConfig {
     /** The pool hev's mapdns hands fake addresses out of (hev.yaml: network 100.64.0.0, netmask 255.192.0.0). */
     const val FAKEIP_RANGE = "100.64.0.0/10"
 
-    fun render(mtu: Int, socksPort: Int, mappedDns: Boolean): String {
+    /** [rejectUdp] (update61): every UDP flow except the hijacked DNS is refused here, instead of by the RouteFront. */
+    fun render(mtu: Int, socksPort: Int, mappedDns: Boolean, rejectUdp: Boolean = false): String {
         require(socksPort in 1..65535) { "bad port" }
         require(mtu in 576..65535) { "bad mtu" }
         val root = linkedMapOf<String, Any?>(
@@ -66,15 +67,18 @@ object SingBoxTunConfig {
             )
         )
         val route = linkedMapOf<String, Any?>()
+        val rules = mutableListOf<Any?>()
         if (mappedDns) {
-            route["rules"] = listOf(
-                linkedMapOf<String, Any?>(
-                    "ip_cidr" to listOf("${Chain.MAPDNS_ADDRESS}/32"),
-                    "port" to listOf(53),
-                    "action" to "hijack-dns"
-                )
+            rules += linkedMapOf<String, Any?>(
+                "ip_cidr" to listOf("${Chain.MAPDNS_ADDRESS}/32"),
+                "port" to listOf(53),
+                "action" to "hijack-dns"
             )
         }
+        // After the DNS hijack, so mapped DNS keeps answering. "reject" answers UDP with ICMP port unreachable: apps fall back
+        // from QUIC to TCP at once instead of waiting.
+        if (rejectUdp) rules += linkedMapOf<String, Any?>("network" to "udp", "action" to "reject")
+        if (rules.isNotEmpty()) route["rules"] = rules
         route["final"] = UPSTREAM_TAG
         root["route"] = route
         return MiniJson.write(root) + "\n"

@@ -276,6 +276,12 @@ data class EngineConfig(
     /** The Foxy engine carries TCP only, so UDP is off for such a connection whatever the setting says. */
     val udpEffective: Boolean get() = udpEnabled && engineKind == EngineKind.WARP
 
+    /**
+     * update61: UDP is off for a WARP connection and the sing-box TUN engine refuses it with a route rule of its own, so no
+     * RouteFront is needed just for that. (Foxy keeps its front: it also hosts the port gate.)
+     */
+    val tunRejectsUdp: Boolean get() = !udpEnabled && engineKind == EngineKind.WARP && tunEngine == TunEngineId.SINGBOX_TUN
+
     /** DoH switched on AND at least one resolver written. */
     val dohEnabled: Boolean get() = dohOn && dohResolvers.isNotEmpty()
 

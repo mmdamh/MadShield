@@ -223,7 +223,7 @@ class EngineProcessManager(private val context: Context) {
         // DoH this is exactly update10: the front only exists when routing rules need it.
         val dohActive = config.dohActive
         val ruleMatcher = if (routesFile != null) RouteMatcher.fromFile(routesFile) else null
-        val plan = FrontPlan.of(chain, dohActive, ruleMatcher != null && !ruleMatcher.isEmpty, config.socksPort, config.udpEffective)
+        val plan = FrontPlan.of(chain, dohActive, ruleMatcher != null && !ruleMatcher.isEmpty, config.socksPort, config.udpEffective, config.tunRejectsUdp)
         probePort = plan.upstreamPort
 
         // DoH resolvers are built BEFORE the engine is launched, so a bad setting can never leave a process behind.

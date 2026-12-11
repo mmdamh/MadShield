@@ -1323,6 +1323,26 @@ fun routeFrontTests() {
             check("golden: $name matches the builder", f.isFile && f.readText() == text)
         }
 
+        // update61: the sing-box TUN engine's own config (these files also go through the real `sing-box check` in CI)
+        run {
+            val tunDir = java.io.File(root, "tests/pure/golden-singtun")
+            val tunGoldens = linkedMapOf(
+                "singtun-plain.json" to SingBoxTunConfig.render(1400, 1819, false),
+                "singtun-mapdns.json" to SingBoxTunConfig.render(1360, 10808, true),
+                "singtun-udpoff.json" to SingBoxTunConfig.render(1360, 1819, true, rejectUdp = true)
+            )
+            for ((name, text) in tunGoldens) {
+                val f = java.io.File(tunDir, name)
+                if (System.getenv("UPDATE_GOLDEN") == "1" && name == "singtun-udpoff.json") { tunDir.mkdirs(); f.writeText(text) }
+                check("golden singtun: $name matches the builder", f.isFile && f.readText() == text)
+            }
+            val off = MiniJson.parseObject(tunGoldens["singtun-udpoff.json"]!!)!!
+            val rules = ((off["route"] as Map<*, *>)["rules"] as List<*>).map { it as Map<*, *> }
+            check("singtun udp off: DNS is hijacked first, then every UDP flow is rejected",
+                rules.size == 2 && rules[0]["action"] == "hijack-dns" && rules[1]["network"] == "udp" && rules[1]["action"] == "reject")
+            check("singtun udp on: no reject rule", !SingBoxTunConfig.render(1360, 1819, true).contains("reject"))
+        }
+
         // topology and policy
         for (chain in listOf(PrivacyChain.PSIPHON, PrivacyChain.TOR, PrivacyChain.SINGBOX)) {
             val a = FrontPlan.of(chain, false, false, 1819)
@@ -1819,6 +1839,20 @@ fun udpRelayTests() {
             off.frontOn && !off.udpRelay && off.mappedDns && off.corePort == Chain.UNDERLAY_PORT && off.coreGetsRoutes)
         check("plan: UDP on, no DoH, no chain: no front, plain DNS as before", FrontPlan.of(none, false, false, 1819).let { !it.frontOn && !it.mappedDns })
         check("plan: sing-box with rules: relay on; UDP off turns it off", FrontPlan.of(sb, false, true, 1819).udpRelay && !FrontPlan.of(sb, false, true, 1819, udpEnabled = false).udpRelay)
+        check("plan: UDP off with an engine that refuses UDP itself needs no front (no chain: core on the public port, mapped DNS)",
+            FrontPlan.of(none, false, false, 1819, udpEnabled = false, engineRejectsUdp = true).let { !it.frontOn && it.corePort == 1819 && it.mappedDns && !it.udpRelay })
+        check("plan: the same with a sing-box chain: no front, chain on the public port",
+            FrontPlan.of(sb, false, false, 1819, udpEnabled = false, engineRejectsUdp = true).let { !it.frontOn && it.chainPort == 1819 && it.upstreamPort == 1819 })
+        check("plan: DoH or rules still switch the front on", FrontPlan.of(none, true, false, 1819, false, true).frontOn && FrontPlan.of(sb, false, true, 1819, false, true).frontOn)
+        check("plan: with hev, UDP off still needs the front", FrontPlan.of(none, false, false, 1819, udpEnabled = false).frontOn)
+        run {
+            val w = EngineConfig(engineKind = EngineKind.WARP, tunEngine = TunEngineId.SINGBOX_TUN, udpEnabled = false)
+            check("tunRejectsUdp: only WARP + sing-box TUN + UDP off",
+                w.tunRejectsUdp && !w.copy(udpEnabled = true).tunRejectsUdp && !w.copy(tunEngine = TunEngineId.HEV).tunRejectsUdp && !w.copy(engineKind = EngineKind.FIREFOX).tunRejectsUdp)
+            check("tunRejectsUdp: a UDP switch asks for a reconnect only with the sing-box TUN engine",
+                w.restartKey() != w.copy(udpEnabled = true).restartKey() &&
+                    w.copy(tunEngine = TunEngineId.HEV).restartKey() == w.copy(tunEngine = TunEngineId.HEV, udpEnabled = true).restartKey())
+        }
         check("plan: sing-box without rules and DoH: no front, hev -> sing-box directly", FrontPlan.of(sb, false, false, 1819).let { !it.frontOn && !it.udpRelay })
         val cfgOff = EngineConfig(udpEnabled = false); val cfgOn = EngineConfig()
         check("config: UDP on by default, mapped DNS only when needed", cfgOn.udpEnabled && !cfgOn.mappedDnsActive && cfgOff.mappedDnsActive)
