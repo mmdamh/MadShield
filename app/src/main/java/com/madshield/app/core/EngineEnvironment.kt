@@ -30,7 +30,11 @@ object EngineEnvironment {
         secretEnv: Map<String, String>,
         chainBinPath: String? = null,
         chainDirPath: String? = null,
-        plan: FrontPlan
+        plan: FrontPlan,
+        /** LINK and PROXY handshakes: the helper's address. */
+        handshakeUrl: String? = null,
+        /** PSIPHON handshake: the psiphon binary the core runs. */
+        handshakePsiphonBin: String? = null
     ): Map<String, String> {
         val env = linkedMapOf<String, String>()
 
@@ -114,6 +118,24 @@ object EngineEnvironment {
         }
         // The fingerprint also covers the calls to the WARP API, so it is not limited to the MASQUE protocols.
         env.putAll(config.tlsPreset.env())
+
+        env.putAll(config.certCheck.env())
+        if (Opener.appliesTo(config.protocol, config.masqueHttp2)) {
+            Opener.orDefault(config.opener).takeIf { it != Opener.AUTO }?.let { env["AETHER_OPENER"] = it }
+        }
+        if (config.protocol == Protocol.GOOL) {
+            GoolNat64.orDefault(config.goolNat64).takeIf { it != GoolNat64.AUTO }?.let { env["AETHER_NAT64"] = it }
+        }
+        Handshake.envValue(config, handshakeUrl)?.let { via ->
+            env["AETHER_HANDSHAKE_VIA"] = via
+            // The core cannot move an IPv6-only connection.
+            if (env["AETHER_IP"] == "v6") env["AETHER_IP"] = "v4"
+            if (Handshake.effective(config) == HandshakeVia.PSIPHON) {
+                handshakePsiphonBin?.let { env["AETHER_PSIPHON_BIN"] = it }
+                env["GOMAXPROCS"] = Chain.GO_MAX_PROCS
+                env["GOMEMLIMIT"] = Chain.GO_MEMORY_LIMIT
+            }
+        }
 
         config.exitLoc?.takeIf { it.isNotBlank() }?.let {
             env["AETHER_EXIT_LOC"] = it

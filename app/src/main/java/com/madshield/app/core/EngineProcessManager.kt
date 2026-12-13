@@ -62,6 +62,7 @@ class EngineProcessManager(private val context: Context) {
         private const val E2E_TARGET_TIMEOUT_MS = 6_000
         /** How long a switched link gets to prove itself before the previous one is restored. */
         private const val SWAP_VERIFY_MS = 25_000L
+        private const val HELPER_START_MS = 5_000L
         private const val CANCELLED = "\u0000cancelled"
         private const val E2E_EVERY_MS = 90_000L
         /** The pause of the "wait a moment and probe again" recovery step. */
@@ -108,6 +109,10 @@ class EngineProcessManager(private val context: Context) {
     private var singboxReadyJob: Job? = null
     private val singboxTail = ArrayDeque<String>()
     @Volatile private var singboxPort: Int = 0
+    /** The handshake helper (a second sing-box, see [SingBoxConfig.buildHelper]); not part of [isRunning]. */
+    @Volatile private var helper: Process? = null
+    private var helperPump: Job? = null
+
     // Live link switch (update18): what is needed to restart ONLY sing-box, and who may touch its fields.
     @Volatile private var singboxBinFile: File? = null
     @Volatile private var singboxCorePort: Int = 0
@@ -155,7 +160,11 @@ class EngineProcessManager(private val context: Context) {
         get() = fx?.isAlive ?: (process?.isAlive == true && (singbox?.isAlive != false))
 
     /** [chainLink] is the share link of the custom chain; only read when the chain is [PrivacyChain.SINGBOX]. */
-    fun start(config: EngineConfig, ruleWriter: RuleFileWriter, secretEnv: Map<String, String>, chainLink: String? = null) {
+    fun start(
+        config: EngineConfig, ruleWriter: RuleFileWriter, secretEnv: Map<String, String>, chainLink: String? = null,
+        handshake: HandshakeSecrets = HandshakeSecrets()
+    ) {
+        SniChecker.cancel() // same WARP identity, and on a connect the engine comes first
         stop()
         waitForPreviousToDie()
         chainReady = false
@@ -195,6 +204,28 @@ class EngineProcessManager(private val context: Context) {
                 is LinkParse.Ok -> r
                 is LinkParse.Err -> throw EnginePreflightException("Custom chain (sing-box): " + LinkMessages.english(r))
             }
+        }
+        // Handshake from abroad: the same rule, everything that can be wrong is reported before anything starts.
+        val via = Handshake.effective(config)
+        var helperLink: LinkParse.Ok? = null
+        var proxyUrl: String? = null
+        when (via) {
+            HandshakeVia.OFF, HandshakeVia.NAT64 -> Unit
+            HandshakeVia.PSIPHON -> if (!psiphonBin.isFile) {
+                throw EnginePreflightException("Handshake from abroad: this build has no Psiphon engine for this CPU (libpsiphon.so missing).")
+            }
+            HandshakeVia.LINK -> {
+                if (!singboxBin.isFile) {
+                    throw EnginePreflightException("Handshake from abroad: this build has no sing-box engine for this CPU (libsingbox.so missing).")
+                }
+                preflight(singboxBin, nativeDir)
+                helperLink = when (val r = ProxyLink.parse(handshake.link ?: "")) {
+                    is LinkParse.Ok -> r
+                    is LinkParse.Err -> throw EnginePreflightException("Handshake from abroad (your link): " + LinkMessages.english(r))
+                }
+            }
+            HandshakeVia.PROXY -> proxyUrl = Handshake.normalizeProxy(handshake.proxy)
+                ?: throw EnginePreflightException("Handshake from abroad: write a valid proxy first (socks5://host:port or http://host:port).")
         }
         val chainDir = when (chain) {
             PrivacyChain.PSIPHON -> File(context.filesDir, "psiphon")
@@ -261,7 +292,9 @@ class EngineProcessManager(private val context: Context) {
             secretEnv = secretEnv,
             chainBinPath = if (chain == PrivacyChain.PSIPHON) psiphonBin.absolutePath else null,
             chainDirPath = chainDir?.absolutePath,
-            plan = plan
+            plan = plan,
+            handshakeUrl = helperLink?.let { startHelper(singboxBin, it) } ?: proxyUrl,
+            handshakePsiphonBin = if (via == HandshakeVia.PSIPHON) psiphonBin.absolutePath else null
         )
 
         val pb = ProcessBuilder(bin.absolutePath)
@@ -276,12 +309,14 @@ class EngineProcessManager(private val context: Context) {
         RingLogBuffer.append(
             "[engine] starting ${bin.name} " +
                 env.filterKeys { it.startsWith("AETHER_") && !it.contains("SECRET") && !it.contains("TOKEN") }
-                    .entries.joinToString(" ") { "${it.key}=${it.value}" }
+                    .entries.joinToString(" ") {
+                        "${it.key}=${if (it.key == "AETHER_HANDSHAKE_VIA") Handshake.redact(it.value) else it.value}"
+                    }
         )
 
         synchronized(tail) { tail.clear() }
         lastExit = null
-        val p = pb.start()
+        val p = try { pb.start() } catch (t: Throwable) { stopHelper(); throw t }
         runCatching { p.outputStream.close() } // closed stdin => EOF, never a blocked prompt
         process = p
 
@@ -296,6 +331,7 @@ class EngineProcessManager(private val context: Context) {
                 p.destroy()
                 process = null
                 dying = p
+                stopHelper()
                 throw IllegalStateException("Could not start the routing front on port ${config.socksPort}: ${e.message}")
             }
         }
@@ -310,6 +346,7 @@ class EngineProcessManager(private val context: Context) {
                 // Nothing may be left running behind a failed start.
                 front?.stop(); front = null
                 p.destroy(); process = null; dying = p
+                stopHelper()
                 throw if (t is IOException) IllegalStateException("Could not start sing-box: ${t.message}") else t
             }
         }
@@ -501,6 +538,85 @@ class EngineProcessManager(private val context: Context) {
     }
 
     // ------------------------------------------------------------------------------------ custom chain
+
+    /**
+     * Starts the handshake helper and waits until it listens. It runs for the whole session: the core makes a new
+     * handshake through it on every reconnect.
+     * @return the address the core dials it on, with its one-time login.
+     */
+    private fun startHelper(bin: File, link: LinkParse.Ok): String {
+        val port = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName(SingBoxConfig.LISTEN_HOST)).use { it.localPort }
+        val random = java.security.SecureRandom()
+        fun token() = ByteArray(16).also { random.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val user = token()
+        val password = token()
+        val json = SingBoxConfig.buildHelper(link, port, user, password, phoneDns())
+        val dir = File(context.cacheDir, "singbox-helper").also { it.mkdirs() }
+        val pb = ProcessBuilder(bin.absolutePath, "run", "-c", "stdin", "-D", dir.absolutePath, "--disable-color")
+            .directory(dir)
+            .redirectErrorStream(true)
+        pb.environment().apply {
+            keys.removeAll { EngineEnvironment.isInherited(it) }
+            put("TMPDIR", context.cacheDir.absolutePath)
+            putAll(Chain.goEnv(SingBoxConfig.isWireGuard(link)))
+        }
+        RingLogBuffer.append("[helper] starting ${link.summary} for the handshake only")
+        val sp = pb.start()
+        try {
+            sp.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        } catch (e: IOException) {
+            sp.destroy()
+            throw IllegalStateException("Could not start the handshake helper (sing-box): ${e.message}")
+        }
+        helper = sp
+        val last = java.util.concurrent.atomic.AtomicReference<String>()
+        helperPump = scope.launch {
+            try {
+                BufferedReader(InputStreamReader(sp.inputStream)).use { reader ->
+                    while (isActive) {
+                        val line = reader.readLine() ?: break
+                        last.set(line)
+                        if (RingLogBuffer.debug) RingLogBuffer.append("[helper] $line")
+                    }
+                }
+            } catch (_: IOException) {
+                // pipe closed on stop()
+            }
+        }
+        val deadline = System.currentTimeMillis() + HELPER_START_MS
+        while (System.currentTimeMillis() < deadline && sp.isAlive) {
+            val listens = runCatching {
+                java.net.Socket().use { it.connect(java.net.InetSocketAddress(SingBoxConfig.LISTEN_HOST, port), 200) }
+            }.isSuccess
+            if (listens) return "socks5://$user:$password@${SingBoxConfig.LISTEN_HOST}:$port"
+            Thread.sleep(100)
+        }
+        val why = last.get()?.take(160)
+        stopHelper()
+        throw IllegalStateException("The handshake helper (sing-box) did not start" + (why?.let { ": $it" } ?: ""))
+    }
+
+    /** A resolver of the network under the VPN (IPv4 first); 1.1.1.1 when the system names none. */
+    private fun phoneDns(): String = runCatching {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return@runCatching null
+        val found = cm.allNetworks.filter { n ->
+            val c = cm.getNetworkCapabilities(n)
+            c != null && c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                !c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+        }.sortedByDescending { it == cm.activeNetwork }
+            .flatMap { cm.getLinkProperties(it)?.dnsServers.orEmpty() }
+        (found.firstOrNull { it is java.net.Inet4Address }
+            ?: found.firstOrNull { !it.isLinkLocalAddress })?.hostAddress
+    }.getOrNull() ?: SingBoxConfig.WG_DEFAULT_DNS
+
+    private fun stopHelper() {
+        helperPump?.cancel()
+        helperPump = null
+        val sp = helper ?: return
+        helper = null
+        sp.destroy()
+        scope.launch { CoreProcessGuard.stop(sp, 750) }
+    }
 
     private fun startSingBox(bin: File, link: LinkParse.Ok, rawLink: String, corePort: Int, listenPort: Int) {
         singboxBinFile = bin
@@ -945,6 +1061,7 @@ class EngineProcessManager(private val context: Context) {
             sp.destroy()
             scope.launch { CoreProcessGuard.stop(sp, 750) }
         }
+        stopHelper()
         front?.stop()
         front = null
         stopFirefox()

@@ -1,0 +1,54 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": false
+  },
+  "certificate": {
+    "store": "mozilla"
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "dns-direct",
+        "server": "192.0.2.53"
+      }
+    ],
+    "final": "dns-direct"
+  },
+  "inbounds": [
+    {
+      "type": "socks",
+      "tag": "in",
+      "listen": "127.0.0.1",
+      "listen_port": 4000,
+      "users": [
+        {
+          "username": "0123456789abcdef",
+          "password": "fedcba9876543210"
+        }
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "proxy",
+      "server": "server.example.com",
+      "server_port": 443,
+      "uuid": "11111111-2222-3333-4444-555555555555",
+      "tls": {
+        "enabled": true,
+        "server_name": "server.example.com"
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/w"
+      },
+      "domain_resolver": "dns-direct"
+    }
+  ],
+  "route": {
+    "final": "proxy"
+  }
+}

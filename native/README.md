@@ -6,11 +6,13 @@ and refuses to build if the downloaded commit differs from the pin:
 
 | Engine | Source | Pinned commit |
 |---|---|---|
-| aether-core (v2.4.0) | https://github.com/CluvexStudio/Aether | `d58f9d568083129ce2c767c85054021eb3ee6a38` |
+| aether-core (v2.5.0 + ours) | https://github.com/mmdamh/Aether | `bb4f93cfab270d56f663ae4f1588c08af42e41cd` |
 | hev-socks5-tunnel | https://github.com/heiher/hev-socks5-tunnel | `d9dca26c7ad0e494492244f0309e80ee583e739e` (tag 2.18.0) |
 
-The aether-core commit is the one shown on the official v2.4.0 release page and
-the `sourceCommit` pinned by the AetherGUI reference project. (Fetching by SHA
+The aether-core commit is on our fork of https://github.com/CluvexStudio/Aether:
+upstream's 2.5.0 release plus two changes of our own (`--handshake-via nat64` and
+`--sni-check`). To move to a newer upstream release, merge it into the fork and
+bump the pin. (Fetching by SHA
 replaces the old git-submodule setup, so a plain `git push` from a phone is enough.)
 
 ## Why the engine is linked with a static libc++

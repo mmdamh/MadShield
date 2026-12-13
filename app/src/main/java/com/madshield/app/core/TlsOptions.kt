@@ -5,7 +5,7 @@ package com.madshield.app.core
  * Pure (no Android types) so it is unit-tested. Everything here is OFF by default: with the defaults NO
  * environment variable of this file reaches the core, so the connection behaves exactly as before.
  *
- * Facts below were checked against the core's own source at the pinned commit (d58f9d5): `quic.rs` (masque_sni_of),
+ * Facts below were checked against the core's own source of v2.4.0 (d58f9d5): `quic.rs` (masque_sni_of),
  * `dns.rs` (valid_domain), `tls.rs` (Fingerprint::configured and the Chrome / Firefox tests of October 2026).
  */
 
@@ -19,7 +19,7 @@ package com.madshield.app.core
  * "1.2.3.4" can never get through).
  */
 object MasqueSni {
-    /** What the core sends when the variable is not set. */
+    /** The first name of the core's own list, which it picks from when the variable is not set (2.5.0). */
     const val DEFAULT = "www.cloudflare.com"
 
     /** The name the official WARP client sends (named in the core's docs). */
@@ -46,20 +46,37 @@ object MasqueSni {
 
     fun isValid(raw: String?): Boolean = normalize(raw) != null
 
+    /** How many names a list may hold. */
+    const val MAX_LIST = 16
+
+    /** The acceptable names of a list written with commas, spaces or new lines, without repeats. */
+    fun names(raw: String?): List<String> =
+        raw.orEmpty().split(',', ' ', '\n', '\t', '\r').mapNotNull { normalize(it) }.distinct().take(MAX_LIST)
+
+    /** A list the user may save: at least one name, and every written piece is a name. Stored joined by commas. */
+    fun normalizeList(raw: String?): String? {
+        val pieces = raw.orEmpty().split(',', ' ', '\n', '\t', '\r').filter { it.isNotBlank() }
+        if (pieces.isEmpty() || pieces.size > MAX_LIST || pieces.any { normalize(it) == null }) return null
+        return names(raw).joinToString(",")
+    }
+
     /** What the user's stored value means: the default, the WARP client's name, or something of their own. */
     enum class Kind { DEFAULT, WARP_CLIENT, CUSTOM }
 
     fun kindOf(stored: String?): Kind {
-        val n = normalize(stored) ?: return Kind.DEFAULT
-        return when (n) {
-            DEFAULT -> Kind.DEFAULT
-            WARP_CLIENT -> Kind.WARP_CLIENT
+        val list = names(stored)
+        return when {
+            list.isEmpty() -> Kind.DEFAULT
+            list == listOf(WARP_CLIENT) -> Kind.WARP_CLIENT
             else -> Kind.CUSTOM
         }
     }
 
-    /** The value for AETHER_MASQUE_SNI, or null when nothing must be set (empty, invalid, or equal to the core's own default). */
-    fun envValue(stored: String?): String? = normalize(stored)?.takeIf { it != DEFAULT }
+    /**
+     * The value for AETHER_MASQUE_SNI, or null when nothing must be set (empty or invalid: the core then picks from its
+     * own list). One name is always sent; several are a pool the core chooses from and keeps what answers.
+     */
+    fun envValue(stored: String?): String? = names(stored).takeIf { it.isNotEmpty() }?.joinToString(",")
 
     /** Protocols whose handshakes use the name: everything that can run over MASQUE. */
     fun appliesTo(protocol: Protocol): Boolean = when (protocol) {

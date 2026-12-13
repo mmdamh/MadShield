@@ -6,8 +6,8 @@ name: Build MadShield APK
 # deliberately (native/*.pin) instead of tracking "latest" so a
 # malicious upstream push can't silently land in your next build.
 #
-# The aether-core build job below is verified against CluvexStudio/Aether's
-# own .github/workflows/release.yml "android" job (checked directly against
+# The core is built from our own fork (mmdamh/Aether) of CluvexStudio/Aether. The build job below is
+# verified against upstream's own .github/workflows/release.yml "android" job (checked directly against
 # the v1.5.0 source on 2026-08-03), not guessed -- same Go/CMake/NDK/cargo-ndk
 # recipe they use to publish their own android-arm64/armv7 releases. Only
 # arm64-v8a is built (since update18; 32-bit armeabi-v7a was dropped because the
@@ -88,7 +88,7 @@ jobs:
           rm -rf native/aether-core
           mkdir -p native/aether-core
           git -C native/aether-core init -q
-          git -C native/aether-core fetch -q --depth 1 https://github.com/CluvexStudio/Aether "$pin"
+          git -C native/aether-core fetch -q --depth 1 https://github.com/mmdamh/Aether "$pin"
           git -C native/aether-core checkout -q FETCH_HEAD
           test "$(git -C native/aether-core rev-parse HEAD)" = "$pin"
           echo "aether-core @ $pin"
@@ -111,7 +111,7 @@ jobs:
       # (see EngineProcessManager.kt). If an upstream bump ever renames or
       # drops one of them, fail HERE with the missing name instead of
       # shipping an APK whose settings silently do nothing. Names verified
-      # against Aether v2.3.0 (commit 6175b67) via the AetherGUI reference, and re-checked against v2.4.0 (commit d58f9d5).
+      # against Aether v2.3.0 (commit 6175b67) via the AetherGUI reference, and re-checked against v2.4.0 (commit d58f9d5) and v2.5.0.
       - name: Verify the core still honors every env var the app sets
         run: |
           set -e
@@ -127,12 +127,13 @@ jobs:
                    AETHER_MASQUE_SNI AETHER_ENABLE_GREASE_SIGALGS AETHER_TLS_CERT_COMPRESSION AETHER_TLS_ALPS \
                    AETHER_ENABLE_ECH_GREASE AETHER_TLS13_CIPHERS AETHER_TLS_GROUPS AETHER_TLS_KEY_SHARES \
                    AETHER_DISABLE_GREASE AETHER_TLS_SIGALGS AETHER_DISABLE_SESSION_TICKET \
-                   AETHER_DISABLE_EXTENSION_PERMUTATION; do
+                   AETHER_DISABLE_EXTENSION_PERMUTATION AETHER_HANDSHAKE_VIA AETHER_NAT64 AETHER_OPENER \
+                   AETHER_TLS_VERIFY AETHER_INSECURE AETHER_SNI_CHECK; do
             grep -rq "$v" "$SRC" || { echo "ERROR: core source no longer mentions $v"; exit 1; }
           done
           echo "OK: all AETHER_* variables the app sets exist in the pinned core"
 
-      # Core v2.3.0 / v2.4.0 needs Rust 1.98 or newer. The exact version is pinned (1.98.1) so a new stable
+      # Core v2.3.0 and later need Rust 1.98 or newer. The exact version is pinned (1.98.1) so a new stable
       # release can never change what the build produces; raise it on purpose when the core needs it.
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
@@ -145,7 +146,7 @@ jobs:
       - name: Install Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.22"
+          go-version: "1.26"
 
       - name: Install CMake and Ninja
         uses: lukka/get-cmake@a89e43e22a96abafcd7a62db652a65ecd33052c9 # v4.4.4

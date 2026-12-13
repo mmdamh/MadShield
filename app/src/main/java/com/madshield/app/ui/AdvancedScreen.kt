@@ -18,10 +18,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.madshield.app.R
+import com.madshield.app.core.CertCheck
 import com.madshield.app.core.CoreChoices
 import com.madshield.app.core.EngineConfig
 import com.madshield.app.core.EngineKind
 import com.madshield.app.core.MasqueSni
+import com.madshield.app.core.Opener
 import com.madshield.app.core.PrivacyChain
 import com.madshield.app.core.TlsPreset
 import com.madshield.app.core.TunEngineId
@@ -79,7 +81,7 @@ private fun <T> OptionPad(
 }
 
 @Composable
-private fun Hint(text: String, modifier: Modifier = Modifier) {
+internal fun Hint(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier, style = MaterialTheme.typography.bodySmall.followLayout(), color = Mad.colors.inkSub)
 }
 
@@ -198,7 +200,9 @@ private fun TlsGroup(config: EngineConfig, onUpdate: ((EngineConfig) -> EngineCo
     MadGroup {
         MadFold(
             stringResource(R.string.sec_tls),
-            value = if (sniKind == MasqueSni.Kind.DEFAULT) presetLabel else presetLabel + " · " + stringResource(R.string.tls_summary_sni, config.masqueSni),
+            value = if (sniKind == MasqueSni.Kind.DEFAULT) presetLabel else presetLabel + " · " + MasqueSni.names(config.masqueSni).let { names ->
+                if (names.size > 1) stringResource(R.string.tls_summary_sni_many, names.size) else stringResource(R.string.tls_summary_sni, config.masqueSni)
+            },
             icon = Icons.Rounded.Tune
         ) {
             OptionPad(
@@ -242,14 +246,15 @@ private fun TlsGroup(config: EngineConfig, onUpdate: ((EngineConfig) -> EngineCo
             )
             if (shownKind == MasqueSni.Kind.CUSTOM) {
                 var text by remember(config.masqueSni) { mutableStateOf(if (sniKind == MasqueSni.Kind.CUSTOM) config.masqueSni else "") }
-                val valid = MasqueSni.isValid(text)
+                val list = MasqueSni.normalizeList(text)
+                val valid = list != null
                 MadPad(vertical = 0.dp) {
                     MadTextField(text, { text = it }, label = stringResource(R.string.sni_custom_label), ltrText = true, error = text.isNotBlank() && !valid)
                     if (text.isNotBlank() && !valid) MadNotice(stringResource(R.string.sni_invalid), Modifier.padding(top = 10.dp), tone = MadTone.Danger)
                     MadButton(
                         stringResource(R.string.action_save),
-                        onClick = { onUpdate { it.copy(masqueSni = MasqueSni.normalize(text) ?: "") } },
-                        enabled = valid && MasqueSni.normalize(text) != config.masqueSni,
+                        onClick = { onUpdate { it.copy(masqueSni = list ?: "") } },
+                        enabled = valid && list != config.masqueSni,
                         modifier = Modifier.padding(top = 8.dp), compact = true
                     )
                 }
@@ -257,6 +262,41 @@ private fun TlsGroup(config: EngineConfig, onUpdate: ((EngineConfig) -> EngineCo
             MadPad(vertical = 8.dp) {
                 if (!MasqueSni.appliesTo(config.protocol)) Hint(stringResource(R.string.sni_not_masque), Modifier.padding(bottom = 4.dp))
                 MadMore(stringResource(R.string.tls_info))
+            }
+            if (MasqueSni.appliesTo(config.protocol)) {
+                MadDivider()
+                SniCheckPanel(config, onUpdate)
+            }
+            if (Opener.appliesTo(config.protocol, config.masqueHttp2)) {
+                MadDivider()
+                OptionPad(
+                    stringResource(R.string.lbl_opener),
+                    listOf(
+                        MadSeg(Opener.AUTO, stringResource(R.string.opener_auto)),
+                        MadSeg("stun", "STUN"),
+                        MadSeg("quic-v2", "QUIC v2"),
+                        MadSeg("off", stringResource(R.string.opener_off))
+                    ),
+                    Opener.orDefault(config.opener), { v -> onUpdate { it.copy(opener = v) } }, help = stringResource(R.string.opener_help)
+                )
+            }
+            MadDivider()
+            OptionPad(
+                stringResource(R.string.lbl_cert_check),
+                listOf(
+                    MadSeg(CertCheck.AUTO, stringResource(R.string.cert_auto)),
+                    MadSeg(CertCheck.ON, stringResource(R.string.cert_on)),
+                    MadSeg(CertCheck.OFF, stringResource(R.string.cert_off))
+                ),
+                config.certCheck, { v -> onUpdate { it.copy(certCheck = v) } }
+            )
+            MadPad(vertical = 0.dp) {
+                when (config.certCheck) {
+                    CertCheck.AUTO -> Hint(stringResource(R.string.cert_help_auto))
+                    CertCheck.ON -> Hint(stringResource(R.string.cert_help_on))
+                    CertCheck.OFF -> MadNotice(stringResource(R.string.cert_help_off), tone = MadTone.Danger)
+                }
+                Spacer(Modifier.height(12.dp))
             }
         }
     }

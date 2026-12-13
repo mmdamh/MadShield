@@ -45,7 +45,9 @@ data class RestartKey(
     /** Only meaningful with a custom sing-box chain; 0 otherwise, so a stored value never asks for a reconnect by itself. */
     val wgMtu: Int,
     /** update61: a UDP switch only needs a reconnect when the sing-box TUN engine (not a front) carries the refusal. */
-    val tunRejectsUdp: Boolean
+    val tunRejectsUdp: Boolean,
+    /** What the handshake-from-abroad, Gool exit, opener and certificate settings come to for this protocol. */
+    val handshake: List<String>
 )
 
 fun EngineConfig.restartKey(): RestartKey {
@@ -74,6 +76,18 @@ fun EngineConfig.restartKey(): RestartKey {
         masqueSni = if (foxy) "" else masqueSni, tlsPreset = if (foxy) TlsPreset.DEFAULT else tlsPreset,
         tunEngine = tunEngine,
         wgMtu = if (effectiveChain == PrivacyChain.SINGBOX) wgMtu else 0,
-        tunRejectsUdp = tunRejectsUdp
+        tunRejectsUdp = tunRejectsUdp,
+        handshake = if (foxy) emptyList() else listOf(
+            Handshake.effective(this).name,
+            when (Handshake.effective(this)) {
+                HandshakeVia.NAT64 -> Handshake.nat64CountryOrAuto(handshakeNat64)
+                HandshakeVia.PSIPHON -> Chain.normalizeRegion(handshakeRegion) ?: Handshake.DEFAULT_REGION
+                HandshakeVia.PROXY -> handshakeProxyRev.toString()
+                HandshakeVia.OFF, HandshakeVia.LINK -> ""
+            },
+            if (protocol == Protocol.GOOL) goolNat64 else "",
+            if (Opener.appliesTo(protocol, masqueHttp2)) opener else "",
+            certCheck.name
+        )
     )
 }

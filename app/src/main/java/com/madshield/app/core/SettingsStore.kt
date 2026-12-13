@@ -104,6 +104,14 @@ class SettingsStore(private val context: Context) {
         val STORAGE_DAYS = intPreferencesKey("storage_max_age_days")
         val STORAGE_KEEP_ENGINE = booleanPreferencesKey("storage_keep_engine")
         val STORAGE_LAST = longPreferencesKey("storage_last_clean_ms")
+
+        val HS_VIA = stringPreferencesKey("handshake_via")
+        val HS_NAT64 = stringPreferencesKey("handshake_nat64")
+        val HS_REGION = stringPreferencesKey("handshake_region")
+        val HS_PROXY_REV = intPreferencesKey("handshake_proxy_rev")
+        val GOOL_NAT64 = stringPreferencesKey("gool_nat64")
+        val OPENER = stringPreferencesKey("opener")
+        val CERT_CHECK = stringPreferencesKey("cert_check")
     }
 
     // ---- Backup (update41). Every stored setting that can be backed up, by type. A key missing here is simply not
@@ -113,7 +121,8 @@ class SettingsStore(private val context: Context) {
         Keys.MODE, Keys.TUN_ENGINE, Keys.ENGINE_KIND, Keys.FX_PORT_POLICY, Keys.PROTOCOL, Keys.APP_SELECTION_MODE,
         Keys.ZT_TEAM, Keys.EXIT_LOC, Keys.SCAN, Keys.IP_MODE, Keys.NOIZE, Keys.ECH_DNS, Keys.CHAIN, Keys.PSIPHON_REGION,
         Keys.PERF, Keys.DOH_RESOLVERS, Keys.MASQUE_SNI, Keys.TLS_PRESET, Keys.THEME_ID, Keys.DARK_MODE, Keys.CONNECT_STYLE,
-        Keys.UI_SURFACE, Keys.UI_DENSITY, Keys.UI_FONT, Keys.UI_CONNECT_SIZE, Keys.UI_TAB_STYLE, Keys.UI_HOME_LAYOUT
+        Keys.UI_SURFACE, Keys.UI_DENSITY, Keys.UI_FONT, Keys.UI_CONNECT_SIZE, Keys.UI_TAB_STYLE, Keys.UI_HOME_LAYOUT,
+        Keys.HS_VIA, Keys.HS_NAT64, Keys.HS_REGION, Keys.GOOL_NAT64, Keys.OPENER, Keys.CERT_CHECK
     ).associateBy { it.name }
     private val backupBoolKeys = listOf(
         Keys.KILL_SWITCH, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
@@ -207,12 +216,19 @@ class SettingsStore(private val context: Context) {
             dohViaTor = p[Keys.DOH_VIA_TOR] ?: true,
             dohServeStale = p[Keys.DOH_SERVE_STALE] ?: false,
             dohForDirect = p[Keys.DOH_FOR_DIRECT] ?: false,
-            masqueSni = MasqueSni.normalize(p[Keys.MASQUE_SNI]) ?: "",
+            masqueSni = MasqueSni.names(p[Keys.MASQUE_SNI]).joinToString(","),
             tlsPreset = TlsPreset.fromStored(p[Keys.TLS_PRESET]),
             udpEnabled = p[Keys.UDP_ENABLED] ?: true,
             tunEngine = TunEngineId.fromStored(p[Keys.TUN_ENGINE]),
             engineKind = EngineKind.fromStored(p[Keys.ENGINE_KIND]),
-            fxPortPolicy = FxPortPolicy.fromStored(p[Keys.FX_PORT_POLICY])
+            fxPortPolicy = FxPortPolicy.fromStored(p[Keys.FX_PORT_POLICY]),
+            handshakeVia = HandshakeVia.fromStored(p[Keys.HS_VIA]),
+            handshakeNat64 = Handshake.nat64CountryOrAuto(p[Keys.HS_NAT64]),
+            handshakeRegion = Chain.normalizeRegion(p[Keys.HS_REGION]) ?: Handshake.DEFAULT_REGION,
+            handshakeProxyRev = p[Keys.HS_PROXY_REV] ?: 0,
+            goolNat64 = GoolNat64.orDefault(p[Keys.GOOL_NAT64]),
+            opener = Opener.orDefault(p[Keys.OPENER]),
+            certCheck = CertCheck.fromStored(p[Keys.CERT_CHECK])
         )
 
     val configFlow: Flow<EngineConfig> = context.dataStore.data.map { readConfig(it) }
@@ -330,13 +346,20 @@ class SettingsStore(private val context: Context) {
             p[Keys.TUN_ENGINE] = current.tunEngine.stored
             p[Keys.ENGINE_KIND] = current.engineKind.stored
             p[Keys.FX_PORT_POLICY] = current.fxPortPolicy.stored
+            p[Keys.HS_VIA] = current.handshakeVia.name
+            p[Keys.HS_NAT64] = Handshake.nat64CountryOrAuto(current.handshakeNat64)
+            p[Keys.HS_REGION] = Chain.normalizeRegion(current.handshakeRegion) ?: Handshake.DEFAULT_REGION
+            p[Keys.HS_PROXY_REV] = current.handshakeProxyRev
+            p[Keys.GOOL_NAT64] = GoolNat64.orDefault(current.goolNat64)
+            p[Keys.OPENER] = Opener.orDefault(current.opener)
+            p[Keys.CERT_CHECK] = current.certCheck.name
             p[Keys.DOH_ON] = current.dohOn
             if (current.dohResolvers.isEmpty()) p.remove(Keys.DOH_RESOLVERS) else p[Keys.DOH_RESOLVERS] = current.dohResolvers.joinToString("\n")
             p[Keys.DOH_VIA_TOR] = current.dohViaTor
             p[Keys.DOH_SERVE_STALE] = current.dohServeStale
             p[Keys.DOH_FOR_DIRECT] = current.dohForDirect
-            val sni = MasqueSni.normalize(current.masqueSni)
-            if (sni == null) p.remove(Keys.MASQUE_SNI) else p[Keys.MASQUE_SNI] = sni
+            val sni = MasqueSni.names(current.masqueSni).joinToString(",")
+            if (sni.isEmpty()) p.remove(Keys.MASQUE_SNI) else p[Keys.MASQUE_SNI] = sni
             if (current.tlsPreset == TlsPreset.DEFAULT) p.remove(Keys.TLS_PRESET) else p[Keys.TLS_PRESET] = current.tlsPreset.name
             val region = Chain.normalizeRegion(current.psiphonRegion)
             if (region == null) p.remove(Keys.PSIPHON_REGION) else p[Keys.PSIPHON_REGION] = region
@@ -396,6 +419,23 @@ class SettingsStore(private val context: Context) {
     fun chainLinkFor(config: EngineConfig): String? =
         if (config.effectiveChain == PrivacyChain.SINGBOX) getChainLink() else null
 
+    /** The custom helper proxy of the handshake: it may hold a password, so it lives in the Keystore store. */
+    fun getHandshakeProxy(): String? = runCatching { encryptedPrefs.getString("hs_proxy", null) }.getOrNull()
+
+    /** @return false when it could not be saved. */
+    fun setHandshakeProxy(value: String?): Boolean = runCatching {
+        encryptedPrefs.edit().apply {
+            if (value.isNullOrBlank()) remove("hs_proxy") else putString("hs_proxy", value.trim())
+        }.commit()
+    }.getOrDefault(false)
+
+    /** What [EngineProcessManager] needs for the chosen handshake, and ONLY that (the Keystore is not touched otherwise). */
+    fun handshakeSecretsFor(config: EngineConfig): HandshakeSecrets = when (Handshake.effective(config)) {
+        HandshakeVia.LINK -> HandshakeSecrets(link = getChainLink())
+        HandshakeVia.PROXY -> HandshakeSecrets(proxy = getHandshakeProxy())
+        else -> HandshakeSecrets()
+    }
+
     fun setServiceTokenSecret(value: String?) {
         runCatching {
             encryptedPrefs.edit().apply {
@@ -410,6 +450,7 @@ class SettingsStore(private val context: Context) {
         val book = loadLinkBook()
         if (book.profiles.isNotEmpty()) out["links"] = LinkProfiles.encode(book)
         getServiceTokenSecret()?.takeIf { it.isNotBlank() }?.let { out["ztSecret"] = it }
+        getHandshakeProxy()?.takeIf { it.isNotBlank() }?.let { out["hsProxy"] = it }
         return out
     }
 
@@ -418,7 +459,7 @@ class SettingsStore(private val context: Context) {
      * @return how many links were added, whether the secret was restored, and whether saving failed (Keystore).
      */
     fun importSecrets(raw: Any?): SecretsRestore {
-        val m = raw as? Map<*, *> ?: return SecretsRestore(0, false, false)
+        val m = raw as? Map<*, *> ?: return SecretsRestore(0, false, false, false)
         var added = 0
         var failed = false
         (m["links"] as? String)?.let { text ->
@@ -432,9 +473,11 @@ class SettingsStore(private val context: Context) {
         }
         var secret = false
         (m["ztSecret"] as? String)?.takeIf { it.isNotBlank() && it.length <= 4_000 }?.let { setServiceTokenSecret(it); secret = true }
-        return SecretsRestore(added, secret, failed)
+        var proxy = false
+        (m["hsProxy"] as? String)?.let { Handshake.normalizeProxy(it) }?.let { if (setHandshakeProxy(it)) proxy = true else failed = true }
+        return SecretsRestore(added, secret, failed, proxy)
     }
 }
 
 /** What restoring the secrets part did (update41). */
-data class SecretsRestore(val linksAdded: Int, val secretRestored: Boolean, val failed: Boolean)
+data class SecretsRestore(val linksAdded: Int, val secretRestored: Boolean, val failed: Boolean, val proxyRestored: Boolean = false)

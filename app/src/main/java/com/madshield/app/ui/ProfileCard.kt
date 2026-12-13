@@ -160,7 +160,7 @@ fun ExitSection(
 
 /** The Psiphon exit country list: searchable by name (in the app's language) or by code, "Automatic" first. */
 @Composable
-private fun CountryPicker(current: String?, onPick: (String?) -> Unit) {
+internal fun CountryPicker(current: String?, onPick: (String?) -> Unit, allowAuto: Boolean = true) {
     var query by remember { mutableStateOf("") }
     val all = remember {
         val collator = java.text.Collator.getInstance(Locale.getDefault())
@@ -174,7 +174,7 @@ private fun CountryPicker(current: String?, onPick: (String?) -> Unit) {
         MadSearchField(query, { query = it }, stringResource(R.string.region_search))
         Spacer(Modifier.size(10.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            if (query.isBlank()) {
+            if (query.isBlank() && allowAuto) {
                 item(key = "auto") { CountryRow(null, stringResource(R.string.region_auto), current == null, null) { onPick(null) } }
             }
             items(shown, key = { it.first }) { (code, name) ->

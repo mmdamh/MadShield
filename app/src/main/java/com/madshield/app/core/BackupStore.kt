@@ -27,7 +27,8 @@ object BackupStore {
         for (part in BackupPart.values()) {
             out[part] = when (part) {
                 BackupPart.USAGE -> UsageFile.read(ctx.filesDir).all().size
-                BackupPart.SECRETS -> store.loadLinkBook().profiles.size + (if (store.getServiceTokenSecret().isNullOrBlank()) 0 else 1)
+                BackupPart.SECRETS -> store.loadLinkBook().profiles.size + (if (store.getServiceTokenSecret().isNullOrBlank()) 0 else 1) +
+                    (if (store.getHandshakeProxy().isNullOrBlank()) 0 else 1)
                 else -> entries.filter { BackupKeys.partOf(it.key) == part }.sumOf { size(it) }
             }
         }
@@ -60,7 +61,8 @@ object BackupStore {
                 BackupPart.USAGE -> UsageLedger.parse(raw as? String).all().size
                 BackupPart.SECRETS -> {
                     val m = raw as? Map<*, *>
-                    LinkProfiles.decode(m?.get("links") as? String).profiles.size + (if ((m?.get("ztSecret") as? String).isNullOrBlank()) 0 else 1)
+                    LinkProfiles.decode(m?.get("links") as? String).profiles.size + (if ((m?.get("ztSecret") as? String).isNullOrBlank()) 0 else 1) +
+                    (if ((m?.get("hsProxy") as? String).isNullOrBlank()) 0 else 1)
                 }
                 else -> BackupKeys.decode(raw).sumOf { if (it.type == PrefType.SET) (it.value as List<*>).size else 1 }
             }
@@ -90,7 +92,8 @@ object BackupStore {
                 BackupPart.SECRETS -> {
                     val r = store.importSecrets(raw)
                     if (r.failed) secretsFailed = true
-                    applied[part] = r.linksAdded + (if (r.secretRestored) 1 else 0)
+                    applied[part] = r.linksAdded + (if (r.secretRestored) 1 else 0) +
+                    (if (r.proxyRestored) 1 else 0)
                 }
                 else -> {
                     val own = BackupKeys.decode(raw).filter { BackupKeys.partOf(it.key) == part }

@@ -207,6 +207,19 @@ data class EngineConfig(
     val privacyChain: PrivacyChain = PrivacyChain.NONE,
     val psiphonRegion: String? = null,
 
+    // Handshake from abroad, see [Handshake]. handshakeNat64 "" = any country of the list.
+    val handshakeVia: HandshakeVia = HandshakeVia.OFF,
+    val handshakeNat64: String = "",
+    val handshakeRegion: String = Handshake.DEFAULT_REGION,
+    /** Counts saves of the custom helper proxy (the proxy itself is a secret and lives in the Keystore store). */
+    val handshakeProxyRev: Int = 0,
+    /** Gool over MASQUE only, see [GoolNat64]. */
+    val goolNat64: String = GoolNat64.AUTO,
+    /** See [Opener]. */
+    val opener: String = Opener.AUTO,
+    /** See [CertCheck]. */
+    val certCheck: CertCheck = CertCheck.AUTO,
+
     // Core resource profile (AETHER_PERF_PROFILE). Lighter than the core's own pick on big phones:
     // smaller buffers and a capped scan, which means less heat and battery use.
     val perfProfile: String = CoreChoices.DEFAULT_PERF,
@@ -242,7 +255,7 @@ data class EngineConfig(
     val dohForDirect: Boolean = false,
 
     // update19 (advanced, off by default; with the defaults no new variable reaches the core):
-    /** MASQUE server name in the ClientHello (AETHER_MASQUE_SNI). "" = the core's own www.cloudflare.com. See [MasqueSni]. */
+    /** MASQUE server names (AETHER_MASQUE_SNI), comma separated. "" = the core's own list. See [MasqueSni]. */
     val masqueSni: String = "",
     /** One-choice TLS fingerprint tuning for the handshakes (see [TlsPreset]). */
     val tlsPreset: TlsPreset = TlsPreset.DEFAULT,
@@ -334,7 +347,10 @@ data class EngineConfig(
      * offer"). A fallback that can make things worse is not a fallback. The user's
      * own ECH choice is kept as it is.
      */
-    fun hardened(): EngineConfig = when (protocol) {
+    fun hardened(): EngineConfig = if (Handshake.effective(this) != HandshakeVia.OFF) {
+        // A handshake from abroad needs HTTP/3: only the noize profile may change.
+        copy(noizeProfile = "firewall")
+    } else when (protocol) {
         Protocol.SMART, Protocol.MASQUE_H3, Protocol.MASQUE_H2 -> copy(
             protocol = Protocol.MASQUE_H2,
             noizeProfile = "firewall", fragment = true
@@ -390,7 +406,8 @@ object ConnectPolicy {
 
     fun firstPassTimeoutMs(c: EngineConfig): Long =
         if (c.engineKind == EngineKind.FIREFOX) FxVpn.START_ALLOWANCE_MS + chainAllowanceMs(c)
-        else (if (c.protocol == Protocol.WIREGUARD) SIMPLE_PASS_MS else SCANNED_PASS_MS) + chainAllowanceMs(c)
+        else (if (c.protocol == Protocol.WIREGUARD) SIMPLE_PASS_MS else SCANNED_PASS_MS) + chainAllowanceMs(c) +
+            Handshake.allowanceMs(c)
 
     fun isScanFailure(reason: String?): Boolean =
         reason != null && reason.contains("gateway scan failed", ignoreCase = true)
@@ -410,6 +427,7 @@ object ConnectPolicy {
      */
     fun shouldTryClassicGool(c: EngineConfig, reason: String?): Boolean =
         c.engineKind == EngineKind.WARP && c.protocol == Protocol.GOOL && reason != null &&
+            Handshake.effective(c) == HandshakeVia.OFF &&
             (isScanFailure(reason) ||
                 (c.effectiveChain == PrivacyChain.NONE && reason.startsWith("no answer from the engine")))
 
@@ -420,6 +438,7 @@ object ConnectPolicy {
      */
     fun shouldTryGoolH2(c: EngineConfig, reason: String?): Boolean =
         c.engineKind == EngineKind.WARP && c.protocol == Protocol.GOOL && !c.masqueHttp2 && reason != null &&
+            Handshake.effective(c) == HandshakeVia.OFF &&
             (isScanFailure(reason) ||
                 (c.effectiveChain == PrivacyChain.NONE && reason.startsWith("no answer from the engine")))
 

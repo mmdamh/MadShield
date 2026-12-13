@@ -90,6 +90,55 @@ object SingBoxConfig {
         return MiniJson.write(root) + "\n"
     }
 
+    /** The phone network's own DNS server, used by the helper when the link names its server by domain. */
+    const val DNS_DIRECT_TAG = "dns-direct"
+
+    /**
+     * The handshake helper (see [Handshake], LINK): the same link, dialled from this phone's own line (no WARP under
+     * it, it is what opens WARP), behind a SOCKS inbound that only the engine can use ([user] / [password] are new for
+     * each start, so another app on the phone cannot borrow the link). [systemDns] resolves a server NAME: a plain
+     * Linux Go binary finds no resolver on Android by itself. A WireGuard keepalive is dropped, the helper only carries
+     * one handshake.
+     */
+    fun buildHelper(
+        link: LinkParse.Ok, listenPort: Int, user: String, password: String, systemDns: String, logLevel: String = "warn"
+    ): String {
+        require(listenPort in 1..65535) { "bad port" }
+        require(user.isNotEmpty() && password.isNotEmpty()) { "no login" }
+        val wireGuard = isWireGuard(link)
+        val proxy = linkedMapOf<String, Any?>("type" to link.outbound["type"], "tag" to PROXY_TAG)
+        for ((k, v) in link.outbound) if (k != "type") proxy[k] = v
+        if (wireGuard) {
+            proxy["workers"] = 1
+            proxy["peers"] = (link.outbound["peers"] as? List<*>).orEmpty().map { peer ->
+                (peer as? Map<*, *>)?.filterKeys { it != "persistent_keepalive_interval" } ?: peer
+            }
+        }
+        proxy["domain_resolver"] = DNS_DIRECT_TAG
+
+        val root = linkedMapOf<String, Any?>(
+            "log" to linkedMapOf("level" to logLevel, "timestamp" to false),
+            "certificate" to linkedMapOf("store" to "mozilla")
+        )
+        val servers = ArrayList<Map<String, Any?>>()
+        if (wireGuard) {
+            // The endpoint resolves destinations itself; this keeps that inside the tunnel (see wireGuardDns).
+            val inner = link.dns?.takeIf { carriesIpv6(link) || !it.contains(':') } ?: WG_DEFAULT_DNS
+            servers.add(linkedMapOf<String, Any?>("type" to "udp", "tag" to DNS_TUNNEL_TAG, "server" to inner, "detour" to PROXY_TAG))
+        }
+        servers.add(linkedMapOf<String, Any?>("type" to "udp", "tag" to DNS_DIRECT_TAG, "server" to systemDns))
+        root["dns"] = linkedMapOf("servers" to servers, "final" to if (wireGuard) DNS_TUNNEL_TAG else DNS_DIRECT_TAG)
+        root["inbounds"] = listOf(
+            linkedMapOf<String, Any?>(
+                "type" to "socks", "tag" to "in", "listen" to LISTEN_HOST, "listen_port" to listenPort,
+                "users" to listOf(linkedMapOf("username" to user, "password" to password))
+            )
+        )
+        if (wireGuard) root["endpoints"] = listOf(proxy) else root["outbounds"] = listOf(proxy)
+        root["route"] = linkedMapOf("final" to PROXY_TAG)
+        return MiniJson.write(root) + "\n"
+    }
+
     /**
      * update55. Unlike every other protocol here, sing-box's WireGuard endpoint looks a site's name up ITSELF
      * (protocol/wireguard/endpoint.go DialContext) before it sends anything into the tunnel. With no `dns` section

@@ -405,7 +405,7 @@
     <string name="link_swap_failed">Could not switch the link. (%1$s)</string>
 
     <!-- update19: TLS look and MASQUE server name -->
-    <string name="sec_tls">TLS look and server name</string>
+    <string name="sec_tls">TLS, server name and certificate</string>
     <string name="lbl_tls_look">TLS look</string>
     <string name="tls_default">Default</string>
     <string name="tls_chrome_plus">Chrome+</string>
@@ -418,10 +418,10 @@
     <string name="sni_default">Default</string>
     <string name="sni_warp">WARP client</string>
     <string name="sni_custom">Custom…</string>
-    <string name="sni_custom_label">Domain name</string>
-    <string name="sni_invalid">Not a valid domain name. An IP address is not allowed; use a name such as example.com.</string>
+    <string name="sni_custom_label">Domain names (several with commas)</string>
+    <string name="sni_invalid">Not a valid domain name. An IP address is not allowed; use names such as example.com, up to 16.</string>
     <string name="sni_not_masque">The server name is used only by the MASQUE protocols. The protocol chosen now does not use it.</string>
-    <string name="tls_info">Worth changing only when MASQUE over HTTP/2 is blocked while WireGuard or HTTP/3 still work. Only the first handshake packet changes, so it costs no battery. The server name is the one sent in the clear in every MASQUE handshake: Default is www.cloudflare.com, and WARP client is what Cloudflare\'s own app sends. The TLS look also covers the calls to the WARP API; Zero Trust sign-in keeps its own TLS. Applies on the next connect.</string>
+    <string name="tls_info">Worth changing only when MASQUE is blocked while WireGuard still works. The server name is sent in the clear in every MASQUE handshake. Default lets the engine pick from a list of Cloudflare names; WARP client is what Cloudflare\'s own app sends. With several names, the engine uses whichever answers. The TLS look also covers the calls to the WARP API; Zero Trust sign-in keeps its own TLS. Applies on the next connect.</string>
     <string name="lockdown_warning">The Kill Switch works only while this app is running. If Android stops the app (low memory, force stop), traffic can leave unprotected. For full protection turn on Always-on VPN and Block connections without VPN for MadShield in Android\'s VPN settings.</string>
     <string name="lockdown_open">Open VPN settings</string>
     <string name="link_insecure">Warning: this link turns certificate checking off (allowInsecure). Anyone between you and the server could read or change the traffic. Use it only if you know why it is needed.</string>
@@ -879,4 +879,55 @@
     <string name="link_no_match">No link matches.</string>
     <string name="fx_location_fastest">Fastest</string>
     <string name="fx_location_fastest_sub">Tests every location and uses the lowest ping each time you connect</string>
+
+    <!-- update62: handshake from abroad, Gool exit, opener, certificate check, SNI checker -->
+    <string name="hs_header">Handshake from abroad (exit country)</string>
+    <string name="hs_needs_h3">Works with MASQUE over HTTP/3, or with Gool while its HTTP/2 switch is off.</string>
+    <string name="hs_needs_h3_gool">Needs HTTP/3: Gool is set to run over HTTP/2.</string>
+    <string name="hs_use_h3">Use HTTP/3</string>
+    <string name="hs_off">Off</string>
+    <string name="hs_off_sub">Handshake and traffic both from your own line</string>
+    <string name="hs_nat64">NAT64 (no server)</string>
+    <string name="hs_nat64_sub">A public NAT64 abroad, nothing to set up</string>
+    <string name="hs_link">My link</string>
+    <string name="hs_link_sub">Your own server carries only the handshake</string>
+    <string name="hs_psiphon">Psiphon</string>
+    <string name="hs_psiphon_sub">Pick a country; slower to start</string>
+    <string name="hs_proxy">SOCKS / HTTP proxy</string>
+    <string name="hs_proxy_sub">Any proxy you can reach, also one of another app on this phone</string>
+    <string name="hs_any_country">Any</string>
+    <string name="hs_link_shared">Uses the link selected in “Where traffic leaves”.</string>
+    <string name="hs_proxy_label">Proxy address</string>
+    <string name="hs_proxy_none">No proxy saved yet.</string>
+    <string name="hs_proxy_saved">Saved: %1$s</string>
+    <string name="hs_proxy_invalid">Write it as socks5://host:port or http://user:password@host:port.</string>
+    <string name="hs_proxy_not_saved">Could not save it (the phone\'s keystore failed).</string>
+    <string name="hs_help">Only the first handshake of a connection, a few kilobytes, goes through the helper; then the same connection moves to your own line, so the speed is your line\'s. Cloudflare sets the exit country by where the handshake came from. The helper has to reach the same Cloudflare location as your line (from Iran, one in Germany does). If it will not connect, try another way or turn this off. The public NAT64 gateways are run by volunteers. Experimental: not yet proven on every network. Applies on the next connect.</string>
+    <string name="gool_exit_title">Gool exit country</string>
+    <string name="gool_exit_auto">Automatic</string>
+    <string name="gool_exit_off">Direct</string>
+    <string name="gool_exit_help">Gool reaches its inner hop through a public NAT64, so sites see that country. All of Gool\'s traffic then passes through that volunteer service, which can limit speed. “Direct” skips it; the exit is then usually your own country.</string>
+    <string name="lbl_opener">Handshake opener</string>
+    <string name="opener_auto">Automatic</string>
+    <string name="opener_off">Off</string>
+    <string name="opener_help">Some networks cut a UDP flow they do not recognise. A small packet ahead of each HTTP/3 handshake makes it look like a call (STUN) or asks the gateway for its versions (QUIC v2). Automatic picks for you.</string>
+    <string name="lbl_cert_check">Gateway certificate check</string>
+    <string name="cert_auto">Automatic</string>
+    <string name="cert_on">Check</string>
+    <string name="cert_off">Skip</string>
+    <string name="cert_help_auto">The engine\'s own default: the gateway\'s certificate is checked only with a Zero Trust team.</string>
+    <string name="cert_help_on">The gateway must show a key Cloudflare is known to use, so nobody in the middle can pose as it. If connecting stops working, go back to Automatic.</string>
+    <string name="cert_help_off">Nothing is checked, Zero Trust sign-in included. Someone on your network could pose as the server and read whatever the sites themselves do not encrypt.</string>
+    <string name="tls_summary_sni_many">%1$d names</string>
+    <string name="sni_check">Test SNIs</string>
+    <string name="sni_check_stop">Stop</string>
+    <string name="sni_check_running">Testing… %1$d of %2$d</string>
+    <string name="sni_check_disconnect">Disconnect first to test.</string>
+    <string name="sni_check_blocked">No answer</string>
+    <string name="sni_check_ms">%1$d ms</string>
+    <string name="sni_use_fastest">Use the fastest</string>
+    <string name="sni_use_working">Use all that answered</string>
+    <string name="sni_check_none">No name answered. The network may be blocking the gateway itself rather than the name.</string>
+    <string name="sni_check_failed">The test could not run: %1$s</string>
+    <string name="sni_check_help">Each name makes one real MASQUE connection with your current settings. The time is what connecting and one request took, not a download speed. Tap a name to use it.</string>
 </resources>

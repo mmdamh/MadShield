@@ -618,6 +618,7 @@ fun dohTests() {
     mtuProbeTests()
     insightTests()
     fxTests()
+    handshakeTests()
 }
 
 
@@ -1482,10 +1483,10 @@ fun linkProfileTests() {
         check("sni: label and total length limits", MasqueSni.isValid("a".repeat(63) + ".com") && !MasqueSni.isValid("a".repeat(64) + ".com") &&
             !MasqueSni.isValid(("a".repeat(60) + ".").repeat(5) + "com"))
         check("sni: kinds", MasqueSni.kindOf(null) == MasqueSni.Kind.DEFAULT && MasqueSni.kindOf("") == MasqueSni.Kind.DEFAULT &&
-            MasqueSni.kindOf("WWW.cloudflare.com") == MasqueSni.Kind.DEFAULT && MasqueSni.kindOf(MasqueSni.WARP_CLIENT) == MasqueSni.Kind.WARP_CLIENT &&
+            MasqueSni.kindOf("WWW.cloudflare.com") == MasqueSni.Kind.CUSTOM && MasqueSni.kindOf(MasqueSni.WARP_CLIENT) == MasqueSni.Kind.WARP_CLIENT &&
             MasqueSni.kindOf("example.org") == MasqueSni.Kind.CUSTOM && MasqueSni.kindOf("1.1.1.1") == MasqueSni.Kind.DEFAULT)
         check("sni: env value only when it differs from the core default",
-            MasqueSni.envValue("") == null && MasqueSni.envValue("www.cloudflare.com") == null && MasqueSni.envValue("junk") == null &&
+            MasqueSni.envValue("") == null && MasqueSni.envValue("www.cloudflare.com") == "www.cloudflare.com" && MasqueSni.envValue("junk") == null &&
                 MasqueSni.envValue("Example.org") == "example.org")
         check("sni: only MASQUE-capable protocols use it",
             MasqueSni.appliesTo(Protocol.SMART) && MasqueSni.appliesTo(Protocol.MASQUE_H2) && MasqueSni.appliesTo(Protocol.MASQUE_H3) &&
@@ -1527,7 +1528,7 @@ fun linkProfileTests() {
             env19(EngineConfig(protocol = Protocol.WIREGUARD, masqueSni = MasqueSni.WARP_CLIENT)).containsKey("AETHER_MASQUE_SNI").not() &&
                 env19(EngineConfig(protocol = Protocol.GOOL_CLASSIC, masqueSni = MasqueSni.WARP_CLIENT)).containsKey("AETHER_MASQUE_SNI").not())
         check("update19: the core's own default name is never sent",
-            env19(EngineConfig(protocol = Protocol.MASQUE_H2, masqueSni = "www.cloudflare.com")).containsKey("AETHER_MASQUE_SNI").not())
+            env19(EngineConfig(protocol = Protocol.MASQUE_H2, masqueSni = "www.cloudflare.com"))["AETHER_MASQUE_SNI"] == "www.cloudflare.com")
         check("update19: an invalid stored name is dropped, never passed to the core",
             listOf("1.1.1.1", "not a domain", "https://x.com", "a_b.com").all {
                 env19(EngineConfig(protocol = Protocol.MASQUE_H2, masqueSni = it)).containsKey("AETHER_MASQUE_SNI").not()
@@ -3077,4 +3078,110 @@ fun mtuProbeTests() {
         h2.effectiveMtu == 1500 && h2.copy(protocol = Protocol.MASQUE_H3).effectiveMtu == 1400)
     val sb = h2.copy(privacyChain = PrivacyChain.SINGBOX)
     check("wg mtu: it asks for a reconnect with a custom chain only", sb.restartKey() != sb.copy(wgMtu = 1420).restartKey() && h2.restartKey() == h2.copy(wgMtu = 1420).restartKey())
+}
+
+// update62: handshake from abroad, SNI check, several SNIs, opener, certificate check, Gool through NAT64
+fun handshakeTests() {
+    val h3 = EngineConfig(protocol = Protocol.MASQUE_H3)
+    fun env(c: EngineConfig, url: String? = null) = EngineEnvironment.build(
+        c, "/x/aether.toml", "/tmp", null, emptyMap(), "/n/libpsiphon.so", "/d",
+        FrontPlan.of(c.effectiveChain, c.dohActive, false, c.socksPort), url, "/n/libpsiphon.so"
+    )
+    val newKeys = setOf("AETHER_HANDSHAKE_VIA", "AETHER_NAT64", "AETHER_OPENER", "AETHER_TLS_VERIFY", "AETHER_INSECURE", "AETHER_SNI_CHECK")
+    check("update62: defaults add no new variable for any protocol", Protocol.entries.all { p -> env(EngineConfig(protocol = p)).keys.none { it in newKeys } })
+
+    val nat = h3.copy(handshakeVia = HandshakeVia.NAT64)
+    check("handshake: NAT64 any country, or one", env(nat)["AETHER_HANDSHAKE_VIA"] == "nat64" &&
+        env(nat.copy(handshakeNat64 = "DE"))["AETHER_HANDSHAKE_VIA"] == "nat64:DE" && env(nat.copy(handshakeNat64 = "XX"))["AETHER_HANDSHAKE_VIA"] == "nat64")
+    check("handshake: needs HTTP/3", listOf(Protocol.MASQUE_H2, Protocol.WIREGUARD, Protocol.SMART, Protocol.GOOL_CLASSIC).all {
+        env(nat.copy(protocol = it)).containsKey("AETHER_HANDSHAKE_VIA").not()
+    })
+    check("handshake: Gool only when its outer hop is HTTP/3",
+        !env(nat.copy(protocol = Protocol.GOOL, masqueHttp2 = true)).containsKey("AETHER_HANDSHAKE_VIA") &&
+            env(nat.copy(protocol = Protocol.GOOL, masqueHttp2 = false))["AETHER_HANDSHAKE_VIA"] == "nat64")
+    check("handshake: never with the Foxy engine", Handshake.effective(nat.copy(engineKind = EngineKind.FIREFOX)) == HandshakeVia.OFF)
+    check("handshake: IPv6-only is turned into IPv4", env(nat.copy(ipMode = "v6"))["AETHER_IP"] == "v4" &&
+        env(h3.copy(ipMode = "v6"))["AETHER_IP"] == "v6" && env(nat.copy(ipMode = "both"))["AETHER_IP"] == "both")
+    val psi = env(h3.copy(handshakeVia = HandshakeVia.PSIPHON, handshakeRegion = "nl"))
+    check("handshake: Psiphon gets the country, the binary and the Go limits", psi["AETHER_HANDSHAKE_VIA"] == "NL" &&
+        psi["AETHER_PSIPHON_BIN"] == "/n/libpsiphon.so" && psi["GOMAXPROCS"] == Chain.GO_MAX_PROCS && psi.containsKey("AETHER_PSIPHON").not())
+    val link = h3.copy(handshakeVia = HandshakeVia.LINK)
+    check("handshake: a link or proxy is passed as its address, and nothing without one",
+        env(link, "socks5://u:p@127.0.0.1:4000")["AETHER_HANDSHAKE_VIA"] == "socks5://u:p@127.0.0.1:4000" &&
+            env(link).containsKey("AETHER_HANDSHAKE_VIA").not())
+
+    check("handshake: the hardened retry keeps HTTP/3", nat.hardened().let { it.protocol == Protocol.MASQUE_H3 && !it.fragment && it.noizeProfile == "firewall" } &&
+        h3.hardened().protocol == Protocol.MASQUE_H2)
+    val gool = EngineConfig(protocol = Protocol.GOOL, masqueHttp2 = false, handshakeVia = HandshakeVia.NAT64)
+    check("handshake: no classic-Gool or HTTP/2 fallback while it is on",
+        !ConnectPolicy.shouldTryClassicGool(gool, "gateway scan failed") && !ConnectPolicy.shouldTryGoolH2(gool, "gateway scan failed") &&
+            ConnectPolicy.shouldTryClassicGool(gool.copy(handshakeVia = HandshakeVia.OFF), "gateway scan failed"))
+    check("handshake: a first connection gets more time", ConnectPolicy.firstPassTimeoutMs(nat) == ConnectPolicy.firstPassTimeoutMs(h3) + 60_000L &&
+        ConnectPolicy.firstPassTimeoutMs(link) == ConnectPolicy.firstPassTimeoutMs(h3) + 45_000L)
+
+    check("handshake: proxy forms", Handshake.normalizeProxy("127.0.0.1:1080") == "socks5://127.0.0.1:1080" &&
+        Handshake.normalizeProxy(" HTTP://u:p%40ss@example.com:8080/ ") == "http://u:p%40ss@example.com:8080" &&
+        Handshake.normalizeProxy("socks5://[2001:db8::1]:1080") == "socks5://[2001:db8::1]:1080")
+    check("handshake: bad proxies are refused", listOf("", "example.com", "https://a:1", "ftp://a:1", "a:0", "a:70000", "a b:1", "2001:db8::1:1080", "socks5://:1080")
+        .all { Handshake.normalizeProxy(it) == null })
+    check("handshake: the login never reaches a log", Handshake.redact("socks5://user:secret@127.0.0.1:1") == "socks5://***@127.0.0.1:1" &&
+        Handshake.redact("nat64:DE") == "nat64:DE" && !HandshakeSecrets(link = "vless://secret", proxy = "a:b@c:1").toString().contains("secret"))
+
+    check("handshake: a change asks for a reconnect only where it is used",
+        nat.restartKey() != h3.restartKey() && nat.restartKey() != nat.copy(handshakeNat64 = "DE").restartKey() &&
+            h3.restartKey() == h3.copy(handshakeNat64 = "DE", handshakeRegion = "NL", handshakeProxyRev = 3, goolNat64 = "NL").restartKey() &&
+            EngineConfig(protocol = Protocol.WIREGUARD).let { it.restartKey() == it.copy(handshakeVia = HandshakeVia.NAT64, opener = "stun").restartKey() })
+
+    check("opener: sent for HTTP/3 only", env(h3.copy(opener = "stun"))["AETHER_OPENER"] == "stun" &&
+        !env(h3.copy(protocol = Protocol.MASQUE_H2, opener = "stun")).containsKey("AETHER_OPENER") &&
+        !env(h3.copy(opener = "nonsense")).containsKey("AETHER_OPENER"))
+    check("gool exit: sent for Gool only", env(EngineConfig(protocol = Protocol.GOOL, goolNat64 = "NL"))["AETHER_NAT64"] == "NL" &&
+        env(EngineConfig(protocol = Protocol.GOOL, goolNat64 = "off"))["AETHER_NAT64"] == "off" && !env(h3.copy(goolNat64 = "NL")).containsKey("AETHER_NAT64"))
+    check("certificate check: on, off, or left to the core", env(h3.copy(certCheck = CertCheck.ON))["AETHER_TLS_VERIFY"] == "1" &&
+        env(h3.copy(certCheck = CertCheck.OFF)).let { it["AETHER_TLS_VERIFY"] == "0" && it["AETHER_INSECURE"] == "1" })
+
+    check("sni list: written with commas, spaces or lines", MasqueSni.normalizeList("A.example.com, b.example.com\nc.example.com a.example.com") ==
+        "a.example.com,b.example.com,c.example.com")
+    check("sni list: one bad piece refuses the whole list", MasqueSni.normalizeList("a.example.com, 1.1.1.1") == null && MasqueSni.normalizeList(" ") == null &&
+        MasqueSni.normalizeList((1..17).joinToString(",") { "h$it.example.com" }) == null)
+    check("sni list: reaches the core joined", env(h3.copy(masqueSni = "a.example.com,b.example.com"))["AETHER_MASQUE_SNI"] == "a.example.com,b.example.com" &&
+        MasqueSni.kindOf("a.example.com,b.example.com") == MasqueSni.Kind.CUSTOM)
+
+    val names = SniCheck.candidates("example.org,www.cloudflare.com")
+    check("sni check: the core's names, WARP's and the user's, once each", names.size == SniCheck.POOL.size + 2 && names.distinct() == names &&
+        MasqueSni.WARP_CLIENT in names && "example.org" in names && names.all { MasqueSni.normalize(it) == it })
+    var st = SniCheck.State(running = true)
+    for (line in listOf("[t INFO  aether] Aether v2.5.0", "[t INFO  aether::modes::snicheck] [sni-check] start 3",
+        "[t INFO  x] [sni-check] ok b.example.com 900", "[t INFO  x] [sni-check] fail c.example.com", "[t INFO  x] [sni-check] ok a.example.com 450")) st = SniCheck.feed(st, line)
+    check("sni check: lines are read and ranked fastest first, failures last", st.total == 3 && st.running && !st.finished &&
+        st.ranked.map { it.name } == listOf("a.example.com", "b.example.com", "c.example.com") && st.fastest?.ms == 450L)
+    st = SniCheck.feed(st, "[t INFO  x] [sni-check] done")
+    check("sni check: done ends it", st.finished && !st.running)
+    val ce = SniCheck.env(EngineConfig(protocol = Protocol.GOOL, masqueHttp2 = true, masqueSni = "x.example.com", handshakeVia = HandshakeVia.NAT64,
+        privacyChain = PrivacyChain.PSIPHON, opener = "stun", certCheck = CertCheck.ON), "/x/aether.toml", "/tmp", emptyMap(), listOf("a.example.com", "b.example.com"))
+    check("sni check: a plain MASQUE run over the chosen carrier", ce["AETHER_PROTOCOL"] == "masque" && ce["AETHER_MASQUE_HTTP2"] == "1" &&
+        ce["AETHER_SNI_CHECK"] == "a.example.com,b.example.com" && ce["AETHER_TLS_VERIFY"] == "1" &&
+        listOf("AETHER_MASQUE_SNI", "AETHER_HANDSHAKE_VIA", "AETHER_PSIPHON", "AETHER_ROUTES_FILE", "AETHER_EXIT_LOC").none { it in ce })
+
+    // the helper: no WARP under it, a login, its own resolver for a server name
+    val vless = ProxyLink.parse("vless://11111111-2222-3333-4444-555555555555@server.example.com:443?type=ws&security=tls&sni=server.example.com&path=%2Fw#h") as LinkParse.Ok
+    val helper = MiniJson.parseObject(SingBoxConfig.buildHelper(vless, 4000, "u", "p", "192.0.2.53"))!!
+    val out = (helper["outbounds"] as List<*>).map { it as Map<*, *> }
+    val inbound = (helper["inbounds"] as List<*>).single() as Map<*, *>
+    check("helper: one outbound straight from the line, behind a login on localhost", out.size == 1 && out[0]["tag"] == "proxy" && !out[0].containsKey("detour") &&
+        out[0]["domain_resolver"] == "dns-direct" && inbound["listen"] == "127.0.0.1" && (inbound["users"] as List<*>).size == 1)
+    val root = System.getenv("MADSHIELD_ROOT") ?: "."
+    val wg = ProxyLink.parse("wireguard://${"A".repeat(43)}%3D@wg.example.com:51820?publickey=${"B".repeat(43)}%3D&address=10.0.0.2%2F32&keepalive=25#w")
+    check("helper: the fake WireGuard link parses", wg is LinkParse.Ok)
+    if (wg is LinkParse.Ok) {
+        val text = SingBoxConfig.buildHelper(wg, 4000, "u", "p", "192.0.2.53")
+        check("helper: WireGuard is an endpoint without keepalive", text.contains("\"endpoints\"") && !text.contains("persistent_keepalive_interval"))
+    }
+    for ((name, link) in listOf("helper-vless.json" to vless, "helper-wireguard.json" to wg as? LinkParse.Ok)) {
+        if (link == null) continue
+        val text = SingBoxConfig.buildHelper(link, 4000, "0123456789abcdef", "fedcba9876543210", "192.0.2.53")
+        val f = java.io.File(java.io.File(root, "tests/pure/golden"), name)
+        if (System.getenv("UPDATE_GOLDEN") == "1") f.writeText(text)
+        check("golden: $name matches the builder", f.isFile && f.readText() == text)
+    }
 }

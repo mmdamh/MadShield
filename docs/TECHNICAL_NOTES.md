@@ -51,9 +51,17 @@ variable reaches the core.
 - Worth trying only when MASQUE over HTTP/2 is blocked while WireGuard or HTTP/3 still work. Only the first handshake
   packet changes; there is no battery cost.
 
+## Core v2.5.0 from our fork (update62)
+
+The pin now points at `mmdamh/Aether`: upstream 2.5.0 plus `--handshake-via nat64` (a handshake abroad through a
+public NAT64, no helper) and `--sni-check`. New in the app: handshake from abroad (`core/Handshake.kt`), the Gool
+exit country, the opener, the gateway certificate check (the core does **not** check the MASQUE gateway's
+certificate unless asked or with a Zero Trust team) and the SNI checker (`core/SniCheck.kt`). The default MASQUE
+SNI is now the core's `auto` list, not `www.cloudflare.com`.
+
 ## Core v2.4.0 (update18)
 
-The pinned core is now Aether **v2.4.0** (`native/aether-core.pin`). The app's contract with it (the `AETHER_*`
+The pinned core became Aether **v2.4.0** (`native/aether-core.pin`). The app's contract with it (the `AETHER_*`
 variables, the "is ready" log lines, the SOCKS greeting used for readiness) is unchanged; CI still refuses a build
 whose source no longer mentions a variable the app sets. What changes by itself: the default MASQUE SNI is
 `www.cloudflare.com`, a gateway whose tunnel ends twice in under five minutes is set aside for five minutes, and the

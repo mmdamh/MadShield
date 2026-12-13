@@ -9,9 +9,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.madshield.app.R
 import com.madshield.app.core.AppSelectionMode
@@ -28,9 +29,13 @@ import com.madshield.app.core.ConnectionState
 import com.madshield.app.core.EngineConfig
 import com.madshield.app.core.EngineKind
 import com.madshield.app.core.FxPortPolicy
+import com.madshield.app.core.GoolNat64
+import com.madshield.app.core.Handshake
+import com.madshield.app.core.HandshakeVia
 import com.madshield.app.core.Protocol
 import com.madshield.app.core.RuleLists
 import com.madshield.app.core.RuleTarget
+import com.madshield.app.ui.components.MadChips
 import com.madshield.app.ui.components.MadChoice
 import com.madshield.app.ui.components.MadDivider
 import com.madshield.app.ui.components.MadGroup
@@ -46,7 +51,6 @@ import com.madshield.app.ui.components.Motion
 import com.madshield.app.ui.components.NavClearance
 import com.madshield.app.ui.components.followLayout
 import com.madshield.app.ui.theme.Mad
-import androidx.compose.ui.unit.Dp
 
 /**
  * The Route tab, four groups in the order a person decides things: how the phone connects, which protocol carries it,
@@ -73,6 +77,8 @@ fun RoutingScreen(
         ModeGroup(config.mode, idle) { m -> onUpdate { it.copy(mode = m) } }
         ProtocolGroup(config, onUpdate)
         ExitSection(config, connectionState, onUpdate, header = stringResource(R.string.route_group_exit))
+        // The handshake from abroad exists for WARP only.
+        if (config.engineKind == EngineKind.WARP) HandshakeSection(config, connectionState, onUpdate)
         TrafficGroup(config, onUpdate, onOpenBypass, onOpenApps)
     }
 }
@@ -125,6 +131,31 @@ private fun ProtocolGroup(config: EngineConfig, onUpdate: ((EngineConfig) -> Eng
                     onChange = { v -> onUpdate { it.copy(masqueHttp2 = v) } },
                     subtitle = stringResource(R.string.sw_gool_h2_sub)
                 )
+            }
+        }
+        // Gool's inner hop: through a public NAT64 (a foreign exit) or straight. A handshake from abroad already decides it.
+        AnimatedVisibility(
+            visible = config.protocol == Protocol.GOOL && Handshake.effective(config) == HandshakeVia.OFF,
+            enter = Motion.reveal, exit = Motion.conceal
+        ) {
+            Column {
+                MadDivider()
+                MadPad {
+                    Text(
+                        stringResource(R.string.gool_exit_title), style = MaterialTheme.typography.bodyLarge.followLayout(),
+                        color = Mad.colors.ink, modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                    val auto = stringResource(R.string.gool_exit_auto)
+                    val off = stringResource(R.string.gool_exit_off)
+                    MadChips(
+                        GoolNat64.CHOICES.map { c ->
+                            MadSeg(c, when (c) { GoolNat64.AUTO -> auto; GoolNat64.OFF -> off; else -> "${flagOf(c)} ${countryName(c)}" })
+                        },
+                        GoolNat64.orDefault(config.goolNat64),
+                        { c -> onUpdate { it.copy(goolNat64 = c) } }
+                    )
+                    MadMore(stringResource(R.string.gool_exit_help), Modifier.padding(top = 4.dp))
+                }
             }
         }
         MadDivider()

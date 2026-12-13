@@ -403,7 +403,7 @@
     <string name="link_swap_failed">جابه‌جایی لینک انجام نشد. (%1$s)</string>
 
     <!-- update19: TLS look and MASQUE server name -->
-    <string name="sec_tls">ظاهر TLS و نام سرور</string>
+    <string name="sec_tls">TLS، نام سرور و گواهی</string>
     <string name="lbl_tls_look">ظاهر TLS</string>
     <string name="tls_default">پیش‌فرض</string>
     <string name="tls_chrome_plus">Chrome+</string>
@@ -416,10 +416,10 @@
     <string name="sni_default">پیش‌فرض</string>
     <string name="sni_warp">کلاینت WARP</string>
     <string name="sni_custom">دلخواه…</string>
-    <string name="sni_custom_label">نام دامنه</string>
-    <string name="sni_invalid">نام دامنهٔ معتبر نیست. آدرس IP پذیرفته نمی‌شود؛ مثل example.com بنویسید.</string>
+    <string name="sni_custom_label">نام دامنه‌ها (چند تا با ویرگول)</string>
+    <string name="sni_invalid">نام دامنهٔ معتبر نیست. آدرس IP پذیرفته نمی‌شود؛ نام‌هایی مثل example.com بنویسید، حداکثر ۱۶ تا.</string>
     <string name="sni_not_masque">نام سرور فقط در پروتکل‌های MASQUE استفاده می‌شود. پروتکل فعلی از آن استفاده نمی‌کند.</string>
-    <string name="tls_info">فقط وقتی تغییرش بدهید که MASQUE روی HTTP/2 بلاک شده ولی WireGuard یا HTTP/3 کار می‌کند. فقط بستهٔ اول handshake عوض می‌شود، پس هیچ مصرف باتری ندارد. نام سرور همان نامی است که در هر handshake MASQUE به‌صورت آشکار فرستاده می‌شود: پیش‌فرض www.cloudflare.com است و «کلاینت WARP» همان است که اپ خود Cloudflare می‌فرستد. ظاهر TLS تماس‌های WARP API را هم شامل می‌شود؛ ورود Zero Trust TLS جدا دارد. از اتصال بعدی اعمال می‌شود.</string>
+    <string name="tls_info">فقط وقتی تغییرش بدهید که MASQUE بلاک شده ولی WireGuard کار می‌کند. نام سرور در هر دست‌دادن MASQUE آشکار فرستاده می‌شود. «پیش‌فرض» یعنی هسته از فهرستی از نام‌های Cloudflare انتخاب می‌کند؛ «کلاینت WARP» همان است که برنامهٔ خود Cloudflare می‌فرستد. با چند نام، هسته از هرکدام که پاسخ بدهد استفاده می‌کند. ظاهر TLS تماس‌های WARP API را هم شامل می‌شود؛ ورود Zero Trust TLS جدا دارد. از اتصال بعدی اعمال می‌شود.</string>
     <string name="lockdown_warning">Kill Switch فقط تا وقتی برنامه در حال اجراست کار می‌کند. اگر اندروید برنامه را ببندد (کمبود حافظه، Force stop) ترافیک می‌تواند بدون محافظت خارج شود. برای محافظت کامل در تنظیمات VPN اندروید «Always-on VPN» و «Block connections without VPN» را برای MadShield روشن کنید.</string>
     <string name="lockdown_open">باز کردن تنظیمات VPN</string>
     <string name="link_insecure">هشدار: این لینک بررسی گواهی را خاموش می‌کند (allowInsecure). هر کسی بین شما و سرور می‌تواند ترافیک را بخواند یا تغییر دهد. فقط اگر می‌دانید چرا لازم است استفاده کنید.</string>
@@ -877,4 +877,55 @@
     <string name="link_no_match">لینکی پیدا نشد.</string>
     <string name="fx_location_fastest">سریع‌ترین</string>
     <string name="fx_location_fastest_sub">هر بار که وصل می‌شوید همهٔ لوکیشن‌ها را تست و کم‌پینگ‌ترین را انتخاب می‌کند</string>
+
+    <!-- update62: handshake from abroad, Gool exit, opener, certificate check, SNI checker -->
+    <string name="hs_header">دست‌دادن از خارج (کشور خروجی)</string>
+    <string name="hs_needs_h3">فقط با MASQUE روی HTTP/3، یا گول با خاموش بودن «گول روی HTTP/2» کار می‌کند.</string>
+    <string name="hs_needs_h3_gool">به HTTP/3 نیاز دارد: گول اکنون روی HTTP/2 است.</string>
+    <string name="hs_use_h3">رفتن به HTTP/3</string>
+    <string name="hs_off">خاموش</string>
+    <string name="hs_off_sub">دست‌دادن و ترافیک هر دو از خط خودتان</string>
+    <string name="hs_nat64">NAT64 (بدون سرور)</string>
+    <string name="hs_nat64_sub">یک NAT64 عمومی در خارج؛ چیزی برای تنظیم ندارد</string>
+    <string name="hs_link">لینک خودم</string>
+    <string name="hs_link_sub">سرور خودتان فقط دست‌دادن را می‌برد</string>
+    <string name="hs_psiphon">سایفون</string>
+    <string name="hs_psiphon_sub">کشور را انتخاب کنید؛ دیرتر شروع می‌شود</string>
+    <string name="hs_proxy">پروکسی SOCKS / HTTP</string>
+    <string name="hs_proxy_sub">هر پروکسیِ در دسترس، از جمله پروکسی برنامهٔ دیگری روی همین گوشی</string>
+    <string name="hs_any_country">هر کشور</string>
+    <string name="hs_link_shared">از لینکی که در «محل خروج ترافیک» انتخاب کرده‌اید استفاده می‌شود.</string>
+    <string name="hs_proxy_label">نشانی پروکسی</string>
+    <string name="hs_proxy_none">هنوز پروکسی‌ای ذخیره نشده.</string>
+    <string name="hs_proxy_saved">ذخیره‌شده: %1$s</string>
+    <string name="hs_proxy_invalid">به شکل socks5://host:port یا http://user:password@host:port بنویسید.</string>
+    <string name="hs_proxy_not_saved">ذخیره نشد (مخزن کلید گوشی خطا داد).</string>
+    <string name="hs_help">فقط دست‌دادن اولِ هر اتصال (چند کیلوبایت) از واسطه می‌گذرد؛ بعد همان اتصال به خط خودتان منتقل می‌شود، پس سرعت همان سرعت خط شماست. Cloudflare کشور خروجی را از مبدأ دست‌دادن تعیین می‌کند. واسطه باید به همان مرکز Cloudflare برسد که خط شما می‌رسد (از ایران، واسطهٔ آلمان می‌رسد). اگر وصل نشد روش دیگری را امتحان کنید یا خاموشش کنید. دروازه‌های NAT64 عمومی را داوطلبان اداره می‌کنند. آزمایشی است و هنوز روی همهٔ شبکه‌ها ثابت نشده. از اتصال بعدی اعمال می‌شود.</string>
+    <string name="gool_exit_title">کشور خروجی گول</string>
+    <string name="gool_exit_auto">خودکار</string>
+    <string name="gool_exit_off">مستقیم</string>
+    <string name="gool_exit_help">گول از راه یک NAT64 عمومی به مرحلهٔ داخلی‌اش می‌رسد، پس سایت‌ها آن کشور را می‌بینند. در این حالت همهٔ ترافیک گول از آن سرویس داوطلبانه می‌گذرد و ممکن است سرعت کم شود. «مستقیم» آن را کنار می‌گذارد و خروجی معمولاً کشور خودتان می‌شود.</string>
+    <string name="lbl_opener">شروع‌کنندهٔ دست‌دادن</string>
+    <string name="opener_auto">خودکار</string>
+    <string name="opener_off">خاموش</string>
+    <string name="opener_help">بعضی شبکه‌ها جریان UDP ناشناس را قطع می‌کنند. یک بستهٔ کوچک پیش از هر دست‌دادن HTTP/3 آن را شبیه تماس (STUN) می‌کند یا نسخه‌های درگاه را می‌پرسد (QUIC v2). در حالت خودکار خود هسته انتخاب می‌کند.</string>
+    <string name="lbl_cert_check">بررسی گواهی درگاه</string>
+    <string name="cert_auto">خودکار</string>
+    <string name="cert_on">بررسی شود</string>
+    <string name="cert_off">بررسی نشود</string>
+    <string name="cert_help_auto">پیش‌فرض خود هسته: گواهی درگاه فقط با تیم Zero Trust بررسی می‌شود.</string>
+    <string name="cert_help_on">درگاه باید کلیدی نشان بدهد که Cloudflare به داشتنش شناخته می‌شود تا کسی در میانهٔ راه نتواند خود را جای آن بزند. اگر اتصال از کار افتاد، به «خودکار» برگردید.</string>
+    <string name="cert_help_off">هیچ چیز بررسی نمی‌شود، حتی ورود Zero Trust. کسی روی شبکهٔ شما می‌تواند خود را جای سرور بزند و هرچه را که خود سایت‌ها رمز نکرده‌اند بخواند.</string>
+    <string name="tls_summary_sni_many">%1$d نام</string>
+    <string name="sni_check">تست SNIها</string>
+    <string name="sni_check_stop">توقف</string>
+    <string name="sni_check_running">در حال تست… %1$d از %2$d</string>
+    <string name="sni_check_disconnect">برای تست، اول اتصال را قطع کنید.</string>
+    <string name="sni_check_blocked">بی‌پاسخ</string>
+    <string name="sni_check_ms">%1$d میلی‌ثانیه</string>
+    <string name="sni_use_fastest">استفاده از سریع‌ترین</string>
+    <string name="sni_use_working">استفاده از همهٔ پاسخ‌داده‌ها</string>
+    <string name="sni_check_none">هیچ نامی پاسخ نداد. شاید شبکه خودِ درگاه را بسته، نه نام را.</string>
+    <string name="sni_check_failed">تست اجرا نشد: %1$s</string>
+    <string name="sni_check_help">هر نام یک اتصال واقعی MASQUE با تنظیمات فعلی شما می‌سازد. زمانِ نشان‌داده‌شده مدت وصل شدن و یک درخواست است، نه سرعت دانلود. برای استفاده، روی نام بزنید.</string>
 </resources>
