@@ -3120,6 +3120,17 @@ fun handshakeTests() {
     check("handshake: a first connection gets more time", ConnectPolicy.firstPassTimeoutMs(nat) == ConnectPolicy.firstPassTimeoutMs(h3) + 60_000L &&
         ConnectPolicy.firstPassTimeoutMs(link) == ConnectPolicy.firstPassTimeoutMs(h3) + 45_000L)
 
+    val natDe = nat.copy(handshakeNat64 = "DE")
+    check("update63: NAT64 in Germany also gets Psiphon, its Go limits and more time", env(natDe)["AETHER_PSIPHON_BIN"] == "/n/libpsiphon.so" &&
+        env(natDe)["GOMAXPROCS"] == Chain.GO_MAX_PROCS &&
+        ConnectPolicy.firstPassTimeoutMs(natDe) == ConnectPolicy.firstPassTimeoutMs(h3) + ConnectPolicy.PSIPHON_ALLOWANCE_MS + 60_000L)
+    check("update63: the other NAT64 choices do not", listOf("", "NL", "FI", "GB", "US", "SI").all {
+        !env(nat.copy(handshakeNat64 = it)).containsKey("AETHER_PSIPHON_BIN")
+    })
+    check("update63: every listed NAT64 country reaches the core", Handshake.NAT64_COUNTRIES.all {
+        env(nat.copy(handshakeNat64 = it))["AETHER_HANDSHAKE_VIA"] == "nat64:$it"
+    } && Handshake.NAT64_COUNTRIES.containsAll(Handshake.NAT64_UNSURE))
+
     check("handshake: proxy forms", Handshake.normalizeProxy("127.0.0.1:1080") == "socks5://127.0.0.1:1080" &&
         Handshake.normalizeProxy(" HTTP://u:p%40ss@example.com:8080/ ") == "http://u:p%40ss@example.com:8080" &&
         Handshake.normalizeProxy("socks5://[2001:db8::1]:1080") == "socks5://[2001:db8::1]:1080")

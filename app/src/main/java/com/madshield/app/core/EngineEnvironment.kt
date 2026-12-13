@@ -33,7 +33,7 @@ object EngineEnvironment {
         plan: FrontPlan,
         /** LINK and PROXY handshakes: the helper's address. */
         handshakeUrl: String? = null,
-        /** PSIPHON handshake: the psiphon binary the core runs. */
+        /** PSIPHON handshake, and NAT64 in Germany as its stand-in: the psiphon binary the core runs. */
         handshakePsiphonBin: String? = null
     ): Map<String, String> {
         val env = linkedMapOf<String, String>()
@@ -130,7 +130,7 @@ object EngineEnvironment {
             env["AETHER_HANDSHAKE_VIA"] = via
             // The core cannot move an IPv6-only connection.
             if (env["AETHER_IP"] == "v6") env["AETHER_IP"] = "v4"
-            if (Handshake.effective(config) == HandshakeVia.PSIPHON) {
+            if (Handshake.effective(config) == HandshakeVia.PSIPHON || Handshake.psiphonStandsBy(config)) {
                 handshakePsiphonBin?.let { env["AETHER_PSIPHON_BIN"] = it }
                 env["GOMAXPROCS"] = Chain.GO_MAX_PROCS
                 env["GOMEMLIMIT"] = Chain.GO_MEMORY_LIMIT

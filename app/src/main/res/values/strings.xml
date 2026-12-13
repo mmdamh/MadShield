@@ -896,6 +896,9 @@
     <string name="hs_proxy">SOCKS / HTTP proxy</string>
     <string name="hs_proxy_sub">Any proxy you can reach, also one of another app on this phone</string>
     <string name="hs_any_country">Any</string>
+    <string name="hs_nat64_country">NAT64 country</string>
+    <string name="hs_nat64_de_note">Germany has only two public NAT64s. If neither works after two tries, the handshake is made through Psiphon in Germany instead.</string>
+    <string name="hs_nat64_unsure_note">Not tested: this NAT64 is far from your line or is a test service, and may not connect. “Any” never picks it.</string>
     <string name="hs_link_shared">Uses the link selected in “Where traffic leaves”.</string>
     <string name="hs_proxy_label">Proxy address</string>
     <string name="hs_proxy_none">No proxy saved yet.</string>

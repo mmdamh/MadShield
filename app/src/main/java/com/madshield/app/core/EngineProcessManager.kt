@@ -294,7 +294,7 @@ class EngineProcessManager(private val context: Context) {
             chainDirPath = chainDir?.absolutePath,
             plan = plan,
             handshakeUrl = helperLink?.let { startHelper(singboxBin, it) } ?: proxyUrl,
-            handshakePsiphonBin = if (via == HandshakeVia.PSIPHON) psiphonBin.absolutePath else null
+            handshakePsiphonBin = psiphonBin.takeIf { via == HandshakeVia.PSIPHON || (Handshake.psiphonStandsBy(config) && it.isFile) }?.absolutePath
         )
 
         val pb = ProcessBuilder(bin.absolutePath)

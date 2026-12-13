@@ -272,3 +272,11 @@ Material 3, not copied (ZedSecure is AGPL-3.0). Fonts are OFL, see
 - No automated tests written for the Kotlin/Compose side. The Rust engine's
   own test suite (`cargo test` inside `native/aether-core/aether`) is
   extensive and worth running on its own, independent of anything in this app.
+
+## NAT64 handshake: Germany's stand-in and the country list (update63)
+
+- Core `465d3e0` (our fork): "Any" tries NL, FI, GB before DE; `US` and `SI` only when named; each NAT64 is named in the
+  log ("DE level66", "DE nat64.net", ...) since the app blanks IPv6 addresses.
+- Germany has two public NAT64s. With `nat64:DE` the app also hands the core `libpsiphon.so`; after two failed tries the
+  core makes the handshake through Psiphon in DE. Why the German NAT64s fail on the tested line is not known: no log of
+  that case yet. A first connect in this mode gets 180 s on top of the normal pass.

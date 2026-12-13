@@ -55,11 +55,20 @@ object GoolNat64 {
 }
 
 object Handshake {
-    /** Countries of the core's public NAT64 list for a handshake, in its order. Germany reaches the node Iran reaches. */
-    val NAT64_COUNTRIES = listOf("DE", "NL", "FI", "GB")
+    /** Countries of the core's public NAT64 list for a handshake. "Any" in the core never picks US or SI. */
+    val NAT64_COUNTRIES = listOf("DE", "NL", "FI", "GB", "US", "SI")
+    /** Far from the lines this is for (US) or a test lab (SI): offered, with a warning. */
+    val NAT64_UNSURE = setOf("US", "SI")
     const val DEFAULT_REGION = "DE"
 
     fun nat64CountryOrAuto(v: String?): String = v?.takeIf { it in NAT64_COUNTRIES } ?: ""
+
+    /**
+     * Germany has only two public NAT64s, so with that choice the core is also given Psiphon: when both fail it makes
+     * the handshake through Psiphon in Germany instead.
+     */
+    fun psiphonStandsBy(c: EngineConfig): Boolean =
+        effective(c) == HandshakeVia.NAT64 && nat64CountryOrAuto(c.handshakeNat64) == "DE"
 
     /** HTTP/3 only, one WARP hop to move: MASQUE H3, or Gool whose outer hop is H3. */
     fun supported(protocol: Protocol, masqueHttp2: Boolean): Boolean =
@@ -72,7 +81,7 @@ object Handshake {
     /** Extra time a first connection needs: the helper has to come up before the handshake can start. */
     fun allowanceMs(c: EngineConfig): Long = when (effective(c)) {
         HandshakeVia.OFF -> 0L
-        HandshakeVia.NAT64 -> 60_000L
+        HandshakeVia.NAT64 -> if (psiphonStandsBy(c)) ConnectPolicy.PSIPHON_ALLOWANCE_MS + 60_000L else 60_000L
         HandshakeVia.LINK, HandshakeVia.PROXY -> 45_000L
         HandshakeVia.PSIPHON -> ConnectPolicy.PSIPHON_ALLOWANCE_MS
     }

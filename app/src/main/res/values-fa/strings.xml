@@ -894,6 +894,9 @@
     <string name="hs_proxy">پروکسی SOCKS / HTTP</string>
     <string name="hs_proxy_sub">هر پروکسیِ در دسترس، از جمله پروکسی برنامهٔ دیگری روی همین گوشی</string>
     <string name="hs_any_country">هر کشور</string>
+    <string name="hs_nat64_country">کشور NAT64</string>
+    <string name="hs_nat64_de_note">آلمان فقط دو NAT64 عمومی دارد. اگر بعد از دو بار تلاش هیچ‌کدام جواب ندهد، دست‌دادن از راه سایفون آلمان انجام می‌شود.</string>
+    <string name="hs_nat64_unsure_note">تست نشده: این NAT64 از خط شما دور است یا سرویس آزمایشی است و ممکن است وصل نشود. «هر کشور» آن را انتخاب نمی‌کند.</string>
     <string name="hs_link_shared">از لینکی که در «محل خروج ترافیک» انتخاب کرده‌اید استفاده می‌شود.</string>
     <string name="hs_proxy_label">نشانی پروکسی</string>
     <string name="hs_proxy_none">هنوز پروکسی‌ای ذخیره نشده.</string>

@@ -261,7 +261,7 @@ class AetherVpnService : VpnService() {
             RingLogBuffer.append("[vpn] first pass failed (${attempt.reason}); retrying with anti-DPI hardening")
             engine.stop()
             active = active.hardened()
-            attempt = attemptConnect(active, HARDENED_PASS_TIMEOUT_MS + ConnectPolicy.chainAllowanceMs(active))
+            attempt = attemptConnect(active, HARDENED_PASS_TIMEOUT_MS + ConnectPolicy.chainAllowanceMs(active) + Handshake.allowanceMs(active))
         }
         if (userRequestedStop) return
 

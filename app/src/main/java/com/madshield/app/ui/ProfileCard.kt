@@ -160,22 +160,28 @@ fun ExitSection(
 
 /** The Psiphon exit country list: searchable by name (in the app's language) or by code, "Automatic" first. */
 @Composable
-internal fun CountryPicker(current: String?, onPick: (String?) -> Unit, allowAuto: Boolean = true) {
+internal fun CountryPicker(
+    current: String?, onPick: (String?) -> Unit, allowAuto: Boolean = true,
+    codes: List<String> = Chain.REGIONS, autoLabel: Int = R.string.region_auto
+) {
     var query by remember { mutableStateOf("") }
-    val all = remember {
+    val all = remember(codes) {
         val collator = java.text.Collator.getInstance(Locale.getDefault())
-        Chain.REGIONS.map { it to countryName(it) }.sortedWith { a, b -> collator.compare(a.second, b.second) }
+        codes.map { it to countryName(it) }.sortedWith { a, b -> collator.compare(a.second, b.second) }
     }
-    val shown = remember(query) {
+    val shown = remember(query, all) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) all else all.filter { it.first.lowercase().contains(q) || it.second.lowercase().contains(q) }
     }
     Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 16.dp)) {
-        MadSearchField(query, { query = it }, stringResource(R.string.region_search))
-        Spacer(Modifier.size(10.dp))
+        // A handful of countries needs no search field.
+        if (codes.size > 8) {
+            MadSearchField(query, { query = it }, stringResource(R.string.region_search))
+            Spacer(Modifier.size(10.dp))
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             if (query.isBlank() && allowAuto) {
-                item(key = "auto") { CountryRow(null, stringResource(R.string.region_auto), current == null, null) { onPick(null) } }
+                item(key = "auto") { CountryRow(null, stringResource(autoLabel), current == null, null) { onPick(null) } }
             }
             items(shown, key = { it.first }) { (code, name) ->
                 CountryRow(flagOf(code), name, current == code, code) { onPick(code) }

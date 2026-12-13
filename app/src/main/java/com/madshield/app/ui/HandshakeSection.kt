@@ -28,7 +28,6 @@ import com.madshield.app.core.Protocol
 import com.madshield.app.core.SettingsStore
 import com.madshield.app.ui.components.MadButton
 import com.madshield.app.ui.components.MadButtonKind
-import com.madshield.app.ui.components.MadChips
 import com.madshield.app.ui.components.MadChoice
 import com.madshield.app.ui.components.MadDivider
 import com.madshield.app.ui.components.MadGroup
@@ -36,7 +35,6 @@ import com.madshield.app.ui.components.MadMore
 import com.madshield.app.ui.components.MadNotice
 import com.madshield.app.ui.components.MadPad
 import com.madshield.app.ui.components.MadRow
-import com.madshield.app.ui.components.MadSeg
 import com.madshield.app.ui.components.MadSheet
 import com.madshield.app.ui.components.MadTextField
 import com.madshield.app.ui.components.MadTone
@@ -53,6 +51,7 @@ import kotlinx.coroutines.withContext
 fun HandshakeSection(config: EngineConfig, state: ConnectionState, onUpdate: ((EngineConfig) -> EngineConfig) -> Unit) {
     val supported = Handshake.supported(config.protocol, config.masqueHttp2)
     var picker by rememberSaveable { mutableStateOf(false) }
+    var natPicker by rememberSaveable { mutableStateOf(false) }
 
     MadGroup(
         header = stringResource(R.string.hs_header),
@@ -83,14 +82,15 @@ fun HandshakeSection(config: EngineConfig, state: ConnectionState, onUpdate: ((E
                         HandshakeVia.OFF -> Unit
                         HandshakeVia.NAT64 -> {
                             MadDivider()
-                            MadPad {
-                                val any = stringResource(R.string.hs_any_country)
-                                MadChips(
-                                    listOf(MadSeg("", any)) + Handshake.NAT64_COUNTRIES.map { MadSeg(it, "${flagOf(it)} ${countryName(it)}") },
-                                    Handshake.nat64CountryOrAuto(config.handshakeNat64),
-                                    { c -> onUpdate { it.copy(handshakeNat64 = c) } }
-                                )
-                            }
+                            val country = Handshake.nat64CountryOrAuto(config.handshakeNat64)
+                            MadRow(
+                                if (country.isEmpty()) stringResource(R.string.hs_any_country) else countryName(country),
+                                value = stringResource(R.string.region_change),
+                                leadingFlag = if (country.isEmpty()) null else flagOf(country),
+                                onClick = { natPicker = true }
+                            )
+                            if (country == "DE") MadPad(vertical = 8.dp) { MadNotice(stringResource(R.string.hs_nat64_de_note)) }
+                            if (country in Handshake.NAT64_UNSURE) MadPad(vertical = 8.dp) { MadNotice(stringResource(R.string.hs_nat64_unsure_note)) }
                         }
                         HandshakeVia.PSIPHON -> {
                             MadDivider()
@@ -118,6 +118,20 @@ fun HandshakeSection(config: EngineConfig, state: ConnectionState, onUpdate: ((E
             }
             MadDivider()
             MadPad(vertical = 8.dp) { MadMore(stringResource(R.string.hs_help)) }
+        }
+    }
+
+    if (natPicker) {
+        MadSheet(onDismiss = { natPicker = false }, title = stringResource(R.string.hs_nat64_country), fullHeight = true) {
+            CountryPicker(
+                current = Handshake.nat64CountryOrAuto(config.handshakeNat64).ifEmpty { null },
+                onPick = { code ->
+                    onUpdate { it.copy(handshakeNat64 = code.orEmpty()) }
+                    natPicker = false
+                },
+                codes = Handshake.NAT64_COUNTRIES,
+                autoLabel = R.string.hs_any_country
+            )
         }
     }
 
