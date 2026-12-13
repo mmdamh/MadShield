@@ -28,11 +28,11 @@ echo "OK: patches apply once and refuse drift"
 # wireguard-go patch (update58): applies once to the module version named in go.mod, refuses a second run.
 wg="$(grep -E 'github.com/sagernet/wireguard-go ' "$sb/go.mod" | head -1 | awk '{print $2}' || true)"
 if [ -n "$wg" ]; then
-  ver_sha="${wg##*-}"
-  mkdir "$work/wg"; git -C "$work/wg" init -q
-  # the go.mod version carries only a 12-character commit id, which git cannot fetch directly: take the recent history of its dev branch
-  git -C "$work/wg" fetch -q --shallow-since="$(date -u -d '90 days ago' +%Y-%m-%d)" https://github.com/SagerNet/wireguard-go dev
-  git -C "$work/wg" checkout -q "$ver_sha"
+  # Take the module zip from the Go module proxy: the same source the build gets with "go mod download", and it stays
+  # available when the upstream branch is rewritten (its dev branch was, which made a git fetch of this commit fail).
+  curl -fsSL --retry 3 -o "$work/wg.zip" "https://proxy.golang.org/github.com/sagernet/wireguard-go/@v/$wg.zip"
+  python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$work/wg.zip" "$work/wgzip"
+  mv "$work/wgzip/github.com/sagernet/wireguard-go@$wg" "$work/wg"
   python3 "$ROOT/native/singbox-patches/wireguard-segment/apply.py" "$work/wg"
   grep -q "MaxSegmentSize                = 1600" "$work/wg/device/queueconstants_default.go"
   if python3 "$ROOT/native/singbox-patches/wireguard-segment/apply.py" "$work/wg" 2>/dev/null; then echo "FAIL: wireguard patch ran twice"; exit 1; fi
