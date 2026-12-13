@@ -2860,7 +2860,8 @@ private fun backupTests() {
     check("backup: a plain file is not marked encrypted", !BackupFile.isEncrypted(plain))
 
     val enc = BackupFile.write(doc, "correct horse", iterations = 1_000)
-    check("backup: an encrypted file shows none of its content", BackupFile.isEncrypted(enc) && !enc.contains("s3cret") && !enc.contains("vless") && !enc.contains("2026-11-08") && !enc.contains("VPN"))
+    // Markers must not turn up in random base64 by chance: a bare "VPN" did, about once in a hundred runs.
+    check("backup: an encrypted file shows none of its content", BackupFile.isEncrypted(enc) && !enc.contains("s3cret") && !enc.contains("vless://") && !enc.contains("2026-11-08") && plain.contains("\"VPN\"") && !enc.contains("\"VPN\""))
     check("backup: an encrypted file asks for the password", BackupFile.read(enc, null) is BackupRead.NeedsPassword && BackupFile.read(enc, "") is BackupRead.NeedsPassword)
     check("backup: the wrong password opens nothing", BackupFile.read(enc, "wrong") is BackupRead.WrongPasswordOrDamaged)
     val re = BackupFile.read(enc, "correct horse")
