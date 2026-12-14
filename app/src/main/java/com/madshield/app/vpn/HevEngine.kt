@@ -29,6 +29,9 @@ class HevEngine(private val context: Context) : TunEngine {
         val file = File(context.cacheDir, "hev.yaml")
         // Same keys and values as ZedSecure's field-tested hev config (hev's own defaults for
         // everything else; no stack-size or timeout overrides that could starve a session).
+        // update63 (hev 2.21.0): `offload` is switched on by default there, and "jumbo" makes hev write TCP segments of up
+        // to 64 KiB into the TUN as plain packets. That was only tried on desktop Linux, not on an Android VpnService fd,
+        // so all three stay off here: the tunnel behaves like 2.18.0 until someone measures it on a phone.
         val mapdns = if (!config.mappedDnsActive) "" else """
 
             mapdns:
@@ -42,6 +45,10 @@ class HevEngine(private val context: Context) : TunEngine {
               mtu: ${config.effectiveMtu}
               ipv4: ${TunnelConfig.TUN_IPV4}
               ipv6: '${TunnelConfig.TUN_IPV6}'
+              offload:
+                tso: false
+                uso: false
+                jumbo: false
             socks5:
               port: ${config.socksPort}
               address: ${TunnelConfig.SOCKS_HOST}

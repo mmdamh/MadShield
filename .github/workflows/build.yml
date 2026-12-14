@@ -229,7 +229,7 @@ jobs:
           retention-days: 1
 
   # The official sing-box core, for the "custom link" privacy chain (vless / vmess / trojan / shadowsocks / wireguard links).
-  # Built from the exact commit in native/singbox.pin (v1.15.0-alpha.16, update56) with only the features the app uses
+  # Built from the exact commit in native/singbox.pin (v1.15.0-beta.1, update56) with only the features the app uses
   # (uTLS fingerprints; WireGuard, update55, which in 1.15 runs on sing-tun's own userspace stack, so no `with_gvisor`;
   # no TUN, no QUIC). The build is allowed to fail WITHOUT blocking the APK:
   # build-apk simply ships without libsingbox.so and the app then says the custom chain is not in this build.
@@ -245,7 +245,7 @@ jobs:
             goarch: arm64
             goarm: ""
     env:
-      SINGBOX_VERSION: "1.15.0-alpha.16"
+      SINGBOX_VERSION: "1.15.0-beta.1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -269,7 +269,7 @@ jobs:
       - name: Patch sing-box (no netlink network monitor)
         run: python3 native/singbox-patches/no-netlink/apply.py native/sing-box
 
-      # sing-box 1.15.0-alpha.16 needs Go 1.26.11 or newer (its go.mod) and upstream releases it with Go 1.27.4. "1.27" gives
+      # sing-box 1.15.0-beta.1 needs Go 1.26.11 or newer (its go.mod) and upstream releases it with Go 1.27.4. "1.27" gives
       # the LATEST 1.27 patch release: the Go minor upstream builds this version with (it relies on the
       # badlinkname/checklinkname tags, which a Go minor upstream has not tried may refuse).
       - name: Install Go
@@ -340,7 +340,7 @@ jobs:
 
   # EXPERIMENTAL (update24): a SECOND sing-box, built from the 1.15 alpha in native/singbox-tun.pin, used only as the
   # optional "sing-box TUN" tunnel engine (Settings > Tunnel engine). It has its own pin and its own file name
-  # (libsingtun.so); since update56 both pins are the same 1.15.0-alpha.16 commit, kept as two files so they can differ again. 1.15 carries sing-tun's own TCP/IP stack
+  # (libsingtun.so); since update56 both pins are the same 1.15.0-beta.1 commit, kept as two files so they can differ again. 1.15 carries sing-tun's own TCP/IP stack
   # (no `with_gvisor` needed). The tun-fd patch lets it take the TUN fd the app already owns. Like the job above it may
   # fail WITHOUT blocking the APK: the app then simply has no sing-box TUN engine and says so.
   build-native-singtun:
@@ -354,7 +354,7 @@ jobs:
           - abi: arm64-v8a
             goarch: arm64
     env:
-      SINGBOX_VERSION: "1.15.0-alpha.16"
+      SINGBOX_VERSION: "1.15.0-beta.1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
