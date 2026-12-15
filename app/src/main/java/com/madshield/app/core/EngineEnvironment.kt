@@ -50,6 +50,9 @@ object EngineEnvironment {
         env["AETHER_LOG_LEVEL"] = "info"
         CoreChoices.perfOrDefault(config.perfProfile).takeIf { it != "auto" }?.let { env["AETHER_PERF_PROFILE"] = it }
         val chain = config.effectiveChain
+        // Balanced and Light run the core on one thread: a phone then wakes far less to move the same traffic.
+        // Not with Tor, whose client does blocking work inside the core.
+        if (CoreChoices.perfOrDefault(config.perfProfile) != "auto" && chain != PrivacyChain.TOR) env["TOKIO_WORKER_THREADS"] = "1"
         // [plan] decides every port. When RouteFront owns the public port (local DoH, or routing rules with a
         // chain) the chain moves to CHAIN_PORT; with a chain on, the core's own WARP proxy is always on an
         // internal port and Psiphon/Tor (the chain's final exit) take the next one up. See FrontPlan.

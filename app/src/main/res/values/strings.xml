@@ -214,7 +214,7 @@
     <string name="perf_auto">Auto (core decides)</string>
     <string name="perf_medium">Balanced</string>
     <string name="perf_low">Light</string>
-    <string name="perf_help">Balanced and Light use smaller buffers and a capped network scan, so the phone runs cooler and the battery lasts longer. Auto lets the core pick the biggest profile on a fast phone. Takes effect on the next connect.</string>
+    <string name="perf_help">Balanced and Light use smaller buffers and a capped network scan, so the phone runs cooler and the battery lasts longer. They also run the core on a single thread (except with Tor). Auto lets the core pick the biggest profile on a fast phone and use every core; pick it if downloads are slower than you expect. Takes effect on the next connect.</string>
     <string name="chip_fallback">Fallback</string>
     <string name="state_waiting_retry">Connection lost. Waiting to try again (about %1$d min), or sooner if the network changes.</string>
     <string name="notif_waiting">Waiting to reconnect…</string>

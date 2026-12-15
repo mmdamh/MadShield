@@ -280,3 +280,12 @@ Material 3, not copied (ZedSecure is AGPL-3.0). Fonts are OFL, see
 - Germany has two public NAT64s. With `nat64:DE` the app also hands the core `libpsiphon.so`; after two failed tries the
   core makes the handshake through Psiphon in DE. Why the German NAT64s fail on the tested line is not known: no log of
   that case yet. A first connect in this mode gets 180 s on top of the normal pass.
+
+## CPU use of the core (update64)
+
+- With no chain, the app hands the core the block and direct lists (with a chain it does not). The core read them one
+  rule at a time for every connection and datagram: about 22 ms per name with 294k rules on the build machine. Core
+  `7719391` indexes them (172 ns).
+- The same core takes a burst of packets per loop turn and skips idle TCP connections.
+- Balanced and Light set `TOKIO_WORKER_THREADS=1` (not with Tor). Auto keeps one thread per CPU.
+- All numbers come from a 2-CPU x86 build machine, not from a phone.

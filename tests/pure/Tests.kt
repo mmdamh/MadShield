@@ -1075,6 +1075,11 @@ fun routeFrontTests() {
         check("update15: engine env is exactly the old one when off",
             eOff.keys.none { it in BatterySaver.env().keys })
         check("update15: log level stays info (the stall tracker needs the validated line)", eOn["AETHER_LOG_LEVEL"] == "info" && eOff["AETHER_LOG_LEVEL"] == "info")
+        check("update64: balanced and light run the core on one thread",
+            listOf("medium", "low").all { envOf(cfg.copy(perfProfile = it))["TOKIO_WORKER_THREADS"] == "1" })
+        check("update64: auto and the Tor chain keep every thread",
+            envOf(cfg.copy(perfProfile = "auto"))["TOKIO_WORKER_THREADS"] == null &&
+                envOf(cfg.copy(privacyChain = PrivacyChain.TOR))["TOKIO_WORKER_THREADS"] == null)
         check("update15: a secret still wins over everything", EngineEnvironment.build(cfg, "/c", "/t", null,
             mapOf("AETHER_ACCESS_CLIENT_SECRET" to "s"), null, null, FrontPlan.of(cfg.effectiveChain, false, false, cfg.socksPort))["AETHER_ACCESS_CLIENT_SECRET"] == "s")
 
