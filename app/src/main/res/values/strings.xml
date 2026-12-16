@@ -882,7 +882,7 @@
 
     <!-- update62: handshake from abroad, Gool exit, opener, certificate check, SNI checker -->
     <string name="hs_header">Handshake from abroad (exit country)</string>
-    <string name="hs_needs_h3">Works with MASQUE over HTTP/3, with WireGuard, or with Gool while its HTTP/2 switch is off.</string>
+    <string name="hs_needs_h3">Works with MASQUE over HTTP/3, or with Gool while its HTTP/2 switch is off.</string>
     <string name="hs_needs_h3_gool">Needs HTTP/3: Gool is set to run over HTTP/2.</string>
     <string name="hs_use_h3">Use HTTP/3</string>
     <string name="hs_off">Off</string>
@@ -895,8 +895,6 @@
     <string name="hs_psiphon_sub">Pick a country; slower to start</string>
     <string name="hs_proxy">SOCKS / HTTP proxy</string>
     <string name="hs_proxy_sub">Any proxy you can reach, also one of another app on this phone</string>
-    <string name="hs_wg_note">WireGuard\'s handshake is UDP, so the helper must relay UDP: your link has to carry it, and a proxy must be SOCKS5 with UDP. Psiphon and HTTP proxies cannot, so they are not offered. The helper and your line must reach the same Cloudflare location (for example Frankfurt); the handshake leaves through the helper and the same session then goes on from your line, with no second handshake, so the exit stays the same. If that gets no answer, the connection fails and retries.</string>
-    <string name="hs_wg_nat64_note">With WireGuard the NAT64 is dialled from your own line, so your network needs IPv6. Without it, use your link or a SOCKS5 proxy.</string>
     <string name="hs_any_country">Any</string>
     <string name="hs_nat64_country">NAT64 country</string>
     <string name="hs_nat64_de_note">Germany has only two public NAT64s. If neither works after two tries, the handshake is made through Psiphon in Germany instead.</string>

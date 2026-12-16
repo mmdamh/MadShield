@@ -290,30 +290,11 @@ Material 3, not copied (ZedSecure is AGPL-3.0). Fonts are OFL, see
 - Balanced and Light set `TOKIO_WORKER_THREADS=1` (not with Tor). Auto keeps one thread per CPU.
 - All numbers come from a 2-CPU x86 build machine, not from a phone.
 
-## WireGuard handshake from abroad, and the fake IP pool (update65)
+## The fake IP pool (update65)
 
-- Core `bcf780f` (1.24.6): `--handshake-via` also works with `--wg`. The WireGuard handshake leaves through a helper
-  (that is where Cloudflare reads the exit); then the SAME session goes on from the phone's own line, with no second
-  handshake (WireGuard roaming), after the same obfuscation packets a handshake starts with. `AETHER_WG_MOVE`
-  (`roam` default, `handshake`, `auto`) picks the way; the app does not set it. Helpers that can carry UDP: the user's
-  link (the helper sing-box's SOCKS5 inbound relays UDP), a SOCKS5 proxy with UDP ASSOCIATE, and a public NAT64
-  dialled straight from the phone (needs IPv6 there). Psiphon and an HTTP proxy carry TCP only, so the app does not
-  offer them with WireGuard (`Handshake.viaOptions`) and a saved choice of them runs as Off.
-- History, from the owner's phone logs:
-  - 1.24.4 (roaming, no obfuscation packets on the new flow): five tries (VMess link, NAT64 FI/NL) handshook and
-    passed the data plane through the helper, then "dataplane timeout" from this line every time. The helpers
-    probably did not reach the datacenter this line reaches; this was not settled.
-  - 1.24.5 (second handshake from this line): connected with NAT64 DE and, on a retry, with a German link, but
-    the exit read `IR via FRA` both times, so the second handshake is read like a new one and the helper's exit is
-    lost. The same link failed the first time (12 s, no answer) and worked on the retry, so a datacenter mismatch is
-    not the only cause of a miss.
-  - 1.24.6 goes back to roaming, for the reason above. NOT tested against Cloudflare. If it gets no answer on a
-    helper that reached the same datacenter, the cause is open (the obfuscation packets, a source address check at
-    the edge); `AETHER_WG_MOVE=auto` would then connect, with an exit that may be this line's.
-- The helper and the phone's line must reach the SAME Cloudflare datacenter (the owner's finding, e.g. both FRA).
-  Which datacenter each reaches is not known by the app. The core probes nothing from the phone first (no scan: pinned
-  or default `162.159.192.1:2408`). If the session gets no answer from this line the connection fails and retries;
-  it never stays on the helper.
+- A WireGuard handshake from abroad (first handshake through a helper, then the session on the direct line) was tried in
+  1.24.4 to 1.24.6 and removed in 1.24.7: roaming got no answer in about thirty tries, and a second handshake gave the
+  exit of the direct line. `--handshake-via` is again for MASQUE over HTTP/3 and Gool only.
 - Fake IP pool: one definition in `core/FakeIp.kt` (198.19.0.0/16, DNS address 198.18.0.2) used by hev's `mapdns`,
   sing-box's `fakeip` server, `FrontGuard` and `UdpGuard`. It was 100.64.0.0/10, the carrier-grade NAT range: sing-box
   treats every address of its pool as fake, so a real host there (carrier service, Tailscale) gave

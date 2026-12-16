@@ -3115,7 +3115,7 @@ fun handshakeTests() {
     val nat = h3.copy(handshakeVia = HandshakeVia.NAT64)
     check("handshake: NAT64 any country, or one", env(nat)["AETHER_HANDSHAKE_VIA"] == "nat64" &&
         env(nat.copy(handshakeNat64 = "DE"))["AETHER_HANDSHAKE_VIA"] == "nat64:DE" && env(nat.copy(handshakeNat64 = "XX"))["AETHER_HANDSHAKE_VIA"] == "nat64")
-    check("handshake: needs HTTP/3 or WireGuard", listOf(Protocol.MASQUE_H2, Protocol.SMART, Protocol.GOOL_CLASSIC).all {
+    check("handshake: needs HTTP/3", listOf(Protocol.MASQUE_H2, Protocol.WIREGUARD, Protocol.SMART, Protocol.GOOL_CLASSIC).all {
         env(nat.copy(protocol = it)).containsKey("AETHER_HANDSHAKE_VIA").not()
     })
     check("handshake: Gool only when its outer hop is HTTP/3",
@@ -3163,31 +3163,7 @@ fun handshakeTests() {
     check("handshake: a change asks for a reconnect only where it is used",
         nat.restartKey() != h3.restartKey() && nat.restartKey() != nat.copy(handshakeNat64 = "DE").restartKey() &&
             h3.restartKey() == h3.copy(handshakeNat64 = "DE", handshakeRegion = "NL", handshakeProxyRev = 3, goolNat64 = "NL").restartKey() &&
-            EngineConfig(protocol = Protocol.MASQUE_H2).let { it.restartKey() == it.copy(handshakeVia = HandshakeVia.NAT64, opener = "stun").restartKey() })
-
-    // update65: WireGuard hands its handshake over too, through a helper that relays UDP
-    val wgc = EngineConfig(protocol = Protocol.WIREGUARD)
-    check("update65: WireGuard takes NAT64, a link and a proxy", listOf(HandshakeVia.NAT64, HandshakeVia.LINK, HandshakeVia.PROXY).all {
-        Handshake.effective(wgc.copy(handshakeVia = it)) == it
-    } && env(wgc.copy(handshakeVia = HandshakeVia.NAT64, handshakeNat64 = "NL"))["AETHER_HANDSHAKE_VIA"] == "nat64:NL" &&
-        env(wgc.copy(handshakeVia = HandshakeVia.LINK), "socks5://u:p@127.0.0.1:4000")["AETHER_HANDSHAKE_VIA"] == "socks5://u:p@127.0.0.1:4000")
-    check("update65: Psiphon carries TCP only, so WireGuard runs without it", Handshake.effective(wgc.copy(handshakeVia = HandshakeVia.PSIPHON)) == HandshakeVia.OFF &&
-        !env(wgc.copy(handshakeVia = HandshakeVia.PSIPHON)).containsKey("AETHER_HANDSHAKE_VIA") &&
-        Handshake.viaOptions(Protocol.WIREGUARD) == listOf(HandshakeVia.OFF, HandshakeVia.NAT64, HandshakeVia.LINK, HandshakeVia.PROXY) &&
-        Handshake.viaOptions(Protocol.MASQUE_H3) == HandshakeVia.entries)
-    check("update65: nothing from the Germany stand-in reaches WireGuard", wgc.copy(handshakeVia = HandshakeVia.NAT64, handshakeNat64 = "DE").let {
-        !Handshake.psiphonStandsBy(it) && !env(it).containsKey("AETHER_PSIPHON_BIN") && env(it)["AETHER_HANDSHAKE_VIA"] == "nat64:DE" &&
-            ConnectPolicy.firstPassTimeoutMs(it) == ConnectPolicy.firstPassTimeoutMs(wgc) + 60_000L
-    })
-    check("update65: WireGuard needs a SOCKS5 proxy", Handshake.proxyFor(wgc, "127.0.0.1:1080") == "socks5://127.0.0.1:1080" &&
-        Handshake.proxyFor(wgc, "http://127.0.0.1:8080") == null && Handshake.proxyFor(h3, "http://127.0.0.1:8080") == "http://127.0.0.1:8080")
-    check("update65: IPv6-only is turned into IPv4 for WireGuard too, and the choice asks for a reconnect",
-        env(wgc.copy(handshakeVia = HandshakeVia.NAT64, ipMode = "v6"))["AETHER_IP"] == "v4" &&
-            wgc.restartKey() != wgc.copy(handshakeVia = HandshakeVia.NAT64).restartKey() &&
-            wgc.restartKey() == wgc.copy(handshakeVia = HandshakeVia.PSIPHON).restartKey())
-    check("update65: the hardened retry keeps WireGuard and its handshake", wgc.copy(handshakeVia = HandshakeVia.LINK).hardened().let {
-        it.protocol == Protocol.WIREGUARD && Handshake.effective(it) == HandshakeVia.LINK
-    })
+            EngineConfig(protocol = Protocol.WIREGUARD).let { it.restartKey() == it.copy(handshakeVia = HandshakeVia.NAT64, opener = "stun").restartKey() })
 
     check("opener: sent for HTTP/3 only", env(h3.copy(opener = "stun"))["AETHER_OPENER"] == "stun" &&
         !env(h3.copy(protocol = Protocol.MASQUE_H2, opener = "stun")).containsKey("AETHER_OPENER") &&

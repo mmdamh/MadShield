@@ -17,8 +17,8 @@ android {
         applicationId = "com.madshield.app"
         minSdk = 26 // VpnService.Builder per-app APIs need 21+, but 26 keeps things sane/modern
         targetSdk = 35
-        versionCode = 84
-        versionName = "1.24.6"
+        versionCode = 85
+        versionName = "1.24.7"
 
         // Stamped at CI build time from native/aether-core/CORE_VERSION and
         // native/hev-socks5-tunnel/CORE_VERSION -- see .github/workflows/build.yml.

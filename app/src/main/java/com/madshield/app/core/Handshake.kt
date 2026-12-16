@@ -9,10 +9,6 @@ package com.madshield.app.core
  *   LINK     the user's own saved link, run by a second sing-box that only carries the handshake
  *   PSIPHON  Psiphon in the chosen country (the core starts it)
  *   PROXY    any SOCKS5 / HTTP proxy the user writes
- *
- * WireGuard can use it too, with one difference: its handshake is UDP. So only a helper that relays UDP will do: the
- * user's link, a SOCKS5 proxy that relays UDP, or NAT64 dialled from the phone's own IPv6. Psiphon and an HTTP proxy
- * carry TCP only. The helper and the phone's line must reach the same Cloudflare datacenter (FRA, say).
  */
 enum class HandshakeVia {
     OFF, NAT64, LINK, PSIPHON, PROXY;
@@ -72,25 +68,15 @@ object Handshake {
      * the handshake through Psiphon in Germany instead.
      */
     fun psiphonStandsBy(c: EngineConfig): Boolean =
-        c.protocol != Protocol.WIREGUARD && effective(c) == HandshakeVia.NAT64 && nat64CountryOrAuto(c.handshakeNat64) == "DE"
+        effective(c) == HandshakeVia.NAT64 && nat64CountryOrAuto(c.handshakeNat64) == "DE"
 
-    /** One WARP hop that can move: MASQUE over HTTP/3, Gool whose outer hop is HTTP/3, or WireGuard (UDP, it roams). */
+    /** HTTP/3 only, one WARP hop to move: MASQUE H3, or Gool whose outer hop is H3. */
     fun supported(protocol: Protocol, masqueHttp2: Boolean): Boolean =
-        protocol == Protocol.MASQUE_H3 || protocol == Protocol.WIREGUARD || (protocol == Protocol.GOOL && !masqueHttp2)
+        protocol == Protocol.MASQUE_H3 || (protocol == Protocol.GOOL && !masqueHttp2)
 
-    /** The ways that can carry this protocol's handshake: WireGuard's is UDP, which Psiphon does not carry. */
-    fun viaOptions(protocol: Protocol): List<HandshakeVia> =
-        if (protocol == Protocol.WIREGUARD) listOf(HandshakeVia.OFF, HandshakeVia.NAT64, HandshakeVia.LINK, HandshakeVia.PROXY)
-        else HandshakeVia.entries
-
-    /** What really runs: OFF for the Foxy engine, for every protocol that cannot move a connection, and for a way it cannot use. */
+    /** What really runs: OFF for the Foxy engine and for every protocol that cannot move a connection. */
     fun effective(c: EngineConfig): HandshakeVia =
-        if (c.engineKind == EngineKind.WARP && supported(c.protocol, c.masqueHttp2) && c.handshakeVia in viaOptions(c.protocol)) c.handshakeVia
-        else HandshakeVia.OFF
-
-    /** The written proxy as the core takes it for this protocol: WireGuard needs SOCKS5, an HTTP proxy has no UDP. */
-    fun proxyFor(c: EngineConfig, raw: String?): String? =
-        normalizeProxy(raw)?.takeIf { c.protocol != Protocol.WIREGUARD || it.startsWith("socks") }
+        if (c.engineKind == EngineKind.WARP && supported(c.protocol, c.masqueHttp2)) c.handshakeVia else HandshakeVia.OFF
 
     /** Extra time a first connection needs: the helper has to come up before the handshake can start. */
     fun allowanceMs(c: EngineConfig): Long = when (effective(c)) {
