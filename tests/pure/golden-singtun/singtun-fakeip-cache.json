@@ -1,0 +1,78 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": false
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "/data/user/0/com.madshield.app/cache/singtun/fakeip-cache.db",
+      "store_fakeip": true,
+      "flush_interval": "5s"
+    }
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "dns-void",
+        "server": "198.18.0.2"
+      },
+      {
+        "type": "fakeip",
+        "tag": "fakeip",
+        "inet4_range": "198.19.0.0/16"
+      }
+    ],
+    "rules": [
+      {
+        "query_type": [
+          "A"
+        ],
+        "action": "route",
+        "server": "fakeip"
+      },
+      {
+        "action": "predefined",
+        "rcode": "NOERROR"
+      }
+    ],
+    "final": "dns-void",
+    "strategy": "ipv4_only"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "10.10.14.1/30",
+        "fc00::10:10:14:1/126"
+      ],
+      "mtu": 1360,
+      "auto_route": false
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "socks",
+      "tag": "upstream",
+      "server": "127.0.0.1",
+      "server_port": 1819,
+      "version": "5"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "ip_cidr": [
+          "198.18.0.2/32"
+        ],
+        "port": [
+          53
+        ],
+        "action": "hijack-dns"
+      }
+    ],
+    "final": "upstream"
+  }
+}

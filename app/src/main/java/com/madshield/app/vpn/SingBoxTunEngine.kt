@@ -35,6 +35,18 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
         private const val STOP_GRACE_MS = 1_500L
         private const val TAIL_LINES = 20
 
+        /** The fakeip records (domain names!). It lives in the app's own cache folder, next to the engine's socket. */
+        private const val CACHE_FILE = "fakeip-cache.db"
+        /** A record file older than this is from a session that did not end cleanly, and no app still holds its addresses. */
+        private const val CACHE_MAX_AGE_MS = 30 * 60 * 1000L
+
+        private fun cacheFile(context: Context) = File(File(context.cacheDir, "singtun"), CACHE_FILE)
+
+        /** Deletes the fakeip records: when the VPN session ends, nothing about where the phone went stays on it. */
+        fun wipeCache(context: Context) {
+            runCatching { cacheFile(context).delete() }
+        }
+
         /** The binary is optional in the build (the CI job may have failed): see [selectTunEngine]. */
         fun isInBuild(context: Context): Boolean =
             File(context.applicationInfo.nativeLibraryDir, EngineEnv.SINGTUN_BIN).isFile
@@ -93,7 +105,14 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
         } catch (e: IllegalArgumentException) {
             return@withContext StartResult.Failed("sing-box TUN engine: ${e.message}")
         }
-        val json = SingBoxTunConfig.render(config.effectiveMtu, config.socksPort, config.mappedDnsActive, config.tunRejectsUdp)
+        // A restart inside a session keeps the names its apps were given; a file left by a session that crashed does not
+        // outlive its welcome (the app-private folder is the only place it ever is).
+        val cache = cacheFile(context)
+        if (cache.isFile && System.currentTimeMillis() - cache.lastModified() > CACHE_MAX_AGE_MS) wipeCache(context)
+        val json = SingBoxTunConfig.render(
+            config.effectiveMtu, config.socksPort, config.mappedDnsActive, config.tunRejectsUdp,
+            cachePath = cache.absolutePath
+        )
         val server = TunFdServer(socketPath)
         try {
             server.open()

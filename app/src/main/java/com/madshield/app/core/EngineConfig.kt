@@ -76,7 +76,7 @@ object Chain {
     }
 
     /** hev "mapped DNS": answers app DNS locally with fake IPs so no UDP has to cross the chain. */
-    const val MAPDNS_ADDRESS = "198.18.0.2"
+    const val MAPDNS_ADDRESS = FakeIp.DNS_ADDRESS
 
     /** Psiphon exit countries offered in the UI (the core logs what is really on offer). */
     val REGIONS = listOf(

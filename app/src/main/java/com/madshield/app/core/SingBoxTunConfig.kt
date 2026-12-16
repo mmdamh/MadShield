@@ -13,8 +13,12 @@ package com.madshield.app.core
  *  - `auto_route` is off and the addresses/MTU equal the VpnService.Builder values (TunnelConfig): with an fd handed over,
  *    sing-tun configures nothing itself, so these only have to be right.
  *  - Mapped DNS (what hev's `mapdns` does): the Builder's DNS server is [Chain.MAPDNS_ADDRESS]; queries to it are
- *    hijacked into a fakeip DNS server (pool 100.64.0.0/10, like hev) and the connection that follows carries the NAME to
- *    the SOCKS outbound, so the front can apply DoH and domain rules. IPv4 only, like hev's mapped DNS.
+ *    hijacked into a fakeip DNS server (pool [FakeIp.POOL_CIDR], the same one hev uses) and the connection that follows
+ *    carries the NAME to the SOCKS outbound, so the front can apply DoH and domain rules. IPv4 only, like hev's mapped DNS.
+ *  - The fakeip records are kept in a cache file ([cachePath]) so a restart of this process does not forget them: apps
+ *    keep the fake addresses they were given (and open connections to them), and sing-box answers a fake address it has no
+ *    record for with "missing fakeip record" and nothing else. The file holds domain names, so the engine deletes it when
+ *    the session ends and when it is older than a short while (see SingBoxTunEngine).
  *  - Log level `warn`: at `info` sing-box logs every connection (destinations), which this app never keeps.
  *  - The first outbound is the default, so `route.final` is spelled out anyway.
  */
@@ -23,16 +27,30 @@ object SingBoxTunConfig {
     const val UPSTREAM_TAG = "upstream"
     const val FAKEIP_TAG = "fakeip"
     const val DNS_VOID_TAG = "dns-void"
-    /** The pool hev's mapdns hands fake addresses out of (hev.yaml: network 100.64.0.0, netmask 255.192.0.0). */
-    const val FAKEIP_RANGE = "100.64.0.0/10"
+    /** The pool hev's mapdns hands fake addresses out of too: one definition for both, see [FakeIp]. */
+    const val FAKEIP_RANGE = FakeIp.POOL_CIDR
 
-    /** [rejectUdp] (update61): every UDP flow except the hijacked DNS is refused here, instead of by the RouteFront. */
-    fun render(mtu: Int, socksPort: Int, mappedDns: Boolean, rejectUdp: Boolean = false): String {
+    /** How soon a changed record reaches the file, so a process that is killed loses seconds of names, not all of them. */
+    const val CACHE_FLUSH = "5s"
+
+    /**
+     * [rejectUdp] (update61): every UDP flow except the hijacked DNS is refused here, instead of by the RouteFront.
+     * [cachePath]: where the fakeip records live (absolute); null keeps them in memory only. Only used with [mappedDns].
+     */
+    fun render(mtu: Int, socksPort: Int, mappedDns: Boolean, rejectUdp: Boolean = false, cachePath: String? = null): String {
         require(socksPort in 1..65535) { "bad port" }
         require(mtu in 576..65535) { "bad mtu" }
+        require(cachePath == null || cachePath.startsWith("/")) { "the cache path must be absolute" }
         val root = linkedMapOf<String, Any?>(
             "log" to linkedMapOf("level" to "warn", "timestamp" to false)
         )
+        if (mappedDns && cachePath != null) {
+            root["experimental"] = linkedMapOf<String, Any?>(
+                "cache_file" to linkedMapOf<String, Any?>(
+                    "enabled" to true, "path" to cachePath, "store_fakeip" to true, "flush_interval" to CACHE_FLUSH
+                )
+            )
+        }
         if (mappedDns) {
             // sing-box refuses a fakeip server as the default one, so a placeholder default comes first. Nothing ever reaches it:
             // the rules below answer every query (A -> fakeip, anything else -> an empty NOERROR, like hev's IPv4-only mapdns).

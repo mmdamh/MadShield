@@ -815,6 +815,7 @@ class AetherVpnService : VpnService() {
         InsightHub.clear()
         stopBridge()
         engine.stop()
+        SingBoxTunEngine.wipeCache(this) // the sing-box TUN engine's fakeip records hold domain names
         releaseTun()
         AetherController.setLockdown(null)
         RouteMatcher.clearCache()

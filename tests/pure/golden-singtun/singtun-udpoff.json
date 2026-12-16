@@ -13,7 +13,7 @@
       {
         "type": "fakeip",
         "tag": "fakeip",
-        "inet4_range": "100.64.0.0/10"
+        "inet4_range": "198.19.0.0/16"
       }
     ],
     "rules": [

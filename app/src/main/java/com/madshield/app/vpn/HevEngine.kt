@@ -37,8 +37,8 @@ class HevEngine(private val context: Context) : TunEngine {
             mapdns:
               address: ${Chain.MAPDNS_ADDRESS}
               port: 53
-              network: 100.64.0.0
-              netmask: 255.192.0.0
+              network: ${FakeIp.POOL_NETWORK}
+              netmask: ${FakeIp.POOL_NETMASK}
               cache-size: 10000"""
         val yaml = """
             tunnel:

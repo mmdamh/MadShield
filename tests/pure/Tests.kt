@@ -461,10 +461,14 @@ fun dohTests() {
                 ports.distinct().size == ports.size && (!p.frontOn || 1819 !in ports) } } })
     }
     fun ipb(s: String) = s.split('.').map { it.toInt().toByte() }.toByteArray()
-    check("guard: fake network 100.64.0.0/10", listOf("100.64.0.1", "100.100.5.5", "100.127.255.255").all { FrontGuard.check(ipb(it)) == FrontGuard.Verdict.STALE_FAKE_IP } &&
-        listOf("100.63.255.255", "100.128.0.0", "99.64.0.1", "101.64.0.1").all { FrontGuard.check(ipb(it)) == FrontGuard.Verdict.OK })
-    check("guard: 198.18.0.0/15 reserved", listOf("198.18.0.2", "198.19.255.255").all { FrontGuard.check(ipb(it)) == FrontGuard.Verdict.RESERVED } &&
+    check("guard: fake network 198.19.0.0/16", listOf("198.19.0.1", "198.19.100.5", "198.19.255.255").all { FrontGuard.check(ipb(it)) == FrontGuard.Verdict.STALE_FAKE_IP } &&
+        listOf("198.20.0.0", "198.1.19.1", "199.19.0.1", "197.19.0.1").all { FrontGuard.check(ipb(it)) == FrontGuard.Verdict.OK })
+    check("guard: the carrier-grade NAT range 100.64.0.0/10 is real traffic again", listOf("100.64.0.1", "100.100.5.5", "100.127.255.255").all { FrontGuard.check(ipb(it)) == FrontGuard.Verdict.OK })
+    check("guard: the rest of 198.18.0.0/15 is reserved", listOf("198.18.0.2", "198.18.255.255").all { FrontGuard.check(ipb(it)) == FrontGuard.Verdict.RESERVED } &&
         listOf("198.17.255.255", "198.20.0.0", "198.1.0.2").all { FrontGuard.check(ipb(it)) == FrontGuard.Verdict.OK })
+    check("update65: one definition of the fake IP pool", FakeIp.POOL_CIDR == "198.19.0.0/16" && SingBoxTunConfig.FAKEIP_RANGE == FakeIp.POOL_CIDR &&
+        Chain.MAPDNS_ADDRESS == FakeIp.DNS_ADDRESS && !FakeIp.inPool(ipb(FakeIp.DNS_ADDRESS)) && FakeIp.inBlock(ipb(FakeIp.DNS_ADDRESS)) &&
+        FakeIp.inBlock(ipb("198.19.0.1")) && FakeIp.inPool(ipb(FakeIp.POOL_NETWORK)) && FakeIp.POOL_NETMASK == "255.255.0.0")
     check("guard: ordinary and IPv6 addresses pass, reply codes", FrontGuard.check(ipb("8.8.8.8")) == FrontGuard.Verdict.OK && FrontGuard.check(ByteArray(16)) == FrontGuard.Verdict.OK &&
         FrontGuard.replyCode(FrontGuard.Verdict.STALE_FAKE_IP) == 4 && FrontGuard.replyCode(FrontGuard.Verdict.RESERVED) == 5)
 
@@ -785,16 +789,16 @@ fun routeFrontTests() {
     // --- stale fake IPs and the DNS range
     run {
         val up = FakeUpstream(); val (f, port) = front(up, FrontResolver(transportFor("1.1.1.1")))
-        val (c1, s1) = socks(port, reqIp("100.64.9.9", 443)); s1.close()
+        val (c1, s1) = socks(port, reqIp("198.19.9.9", 443)); s1.close()
         val (c2, s2) = socks(port, reqIp("198.18.0.2", 853)); s2.close()
-        val (c3, s3) = socks(port, reqIp("198.19.1.1", 53)); s3.close()
+        val (c3, s3) = socks(port, reqIp("198.18.1.1", 53)); s3.close()
         check("front: a stale fake IP is refused (0x04), DoT to the DNS address at once (0x05)", c1 == 4 && c2 == 5 && c3 == 5 && up.requests.isEmpty())
         val (c4, s4) = socks(port, reqIp("8.8.8.8", 53)); s4.close()
         check("front: an ordinary IP goes to the upstream", c4 == 0 && up.requests.toList() == listOf("CONNECT 8.8.8.8:53"))
         f.stop(); up.close()
         val up2 = FakeUpstream(); val (f2, port2) = front(up2, null, RouteFront.Options()) // update10 behaviour
-        val (c5, s5) = socks(port2, reqIp("100.64.9.9", 443)); s5.close()
-        check("front: without DoH there is no fake-IP guard (update10 behaviour)", c5 == 0 && up2.requests.toList() == listOf("CONNECT 100.64.9.9:443"))
+        val (c5, s5) = socks(port2, reqIp("198.19.9.9", 443)); s5.close()
+        check("front: without DoH there is no fake-IP guard (update10 behaviour)", c5 == 0 && up2.requests.toList() == listOf("CONNECT 198.19.9.9:443"))
         f2.stop(); up2.close()
     }
     // --- rules
@@ -1335,11 +1339,12 @@ fun routeFrontTests() {
             val tunGoldens = linkedMapOf(
                 "singtun-plain.json" to SingBoxTunConfig.render(1400, 1819, false),
                 "singtun-mapdns.json" to SingBoxTunConfig.render(1360, 10808, true),
-                "singtun-udpoff.json" to SingBoxTunConfig.render(1360, 1819, true, rejectUdp = true)
+                "singtun-udpoff.json" to SingBoxTunConfig.render(1360, 1819, true, rejectUdp = true),
+                "singtun-fakeip-cache.json" to SingBoxTunConfig.render(1360, 1819, true, cachePath = "/data/user/0/com.madshield.app/cache/singtun/fakeip-cache.db")
             )
             for ((name, text) in tunGoldens) {
                 val f = java.io.File(tunDir, name)
-                if (System.getenv("UPDATE_GOLDEN") == "1" && name == "singtun-udpoff.json") { tunDir.mkdirs(); f.writeText(text) }
+                if (System.getenv("UPDATE_GOLDEN") == "1") { tunDir.mkdirs(); f.writeText(text) }
                 check("golden singtun: $name matches the builder", f.isFile && f.readText() == text)
             }
             val off = MiniJson.parseObject(tunGoldens["singtun-udpoff.json"]!!)!!
@@ -1347,6 +1352,17 @@ fun routeFrontTests() {
             check("singtun udp off: DNS is hijacked first, then every UDP flow is rejected",
                 rules.size == 2 && rules[0]["action"] == "hijack-dns" && rules[1]["network"] == "udp" && rules[1]["action"] == "reject")
             check("singtun udp on: no reject rule", !SingBoxTunConfig.render(1360, 1819, true).contains("reject"))
+            // update65: the fakeip records survive a restart of the engine
+            val cached = MiniJson.parseObject(tunGoldens["singtun-fakeip-cache.json"]!!)!!
+            val cacheFile = ((cached["experimental"] as Map<*, *>)["cache_file"] as Map<*, *>)
+            check("singtun fakeip: the records go to a cache file that is flushed every few seconds",
+                cacheFile["enabled"] == true && cacheFile["store_fakeip"] == true && cacheFile["flush_interval"] == "5s" &&
+                    cacheFile["path"] == "/data/user/0/com.madshield.app/cache/singtun/fakeip-cache.db")
+            check("singtun fakeip: no cache without mapped DNS, none without a path, and the pool is the shared one",
+                !SingBoxTunConfig.render(1360, 1819, false, cachePath = "/x/c.db").contains("cache_file") &&
+                    !SingBoxTunConfig.render(1360, 1819, true).contains("cache_file") &&
+                    tunGoldens["singtun-mapdns.json"]!!.contains("\"inet4_range\": \"198.19.0.0/16\"") && !tunGoldens["singtun-mapdns.json"]!!.contains("100.64"))
+            check("singtun fakeip: a relative cache path is refused", runCatching { SingBoxTunConfig.render(1360, 1819, true, cachePath = "cache.db") }.isFailure)
         }
 
         // topology and policy
@@ -1716,7 +1732,7 @@ fun udpRelayTests() {
     run {
         val up = FakeUpstream(udp = true); val (f, port) = mk(up, RouteFront.Options(udpCapable = true, udpTuning = tun, guardFakeIps = true))
         val fl = UdpFlow(port)
-        fl.send(udpHdrIp("100.64.0.9", 443), "stale")                         // hev forgot its name
+        fl.send(udpHdrIp("198.19.0.9", 443), "stale")                         // hev forgot its name
         fl.send(udpHdrIp("224.0.0.251", 5353), "mdns")                         // multicast
         fl.send(byteArrayOf(0, 0, 1, 1, 1, 2, 3, 4, 0, 80), "frag")            // FRAG != 0
         fl.send(byteArrayOf(0, 0, 0, 9, 1, 2), "junk")                         // bad ATYP
@@ -3099,7 +3115,7 @@ fun handshakeTests() {
     val nat = h3.copy(handshakeVia = HandshakeVia.NAT64)
     check("handshake: NAT64 any country, or one", env(nat)["AETHER_HANDSHAKE_VIA"] == "nat64" &&
         env(nat.copy(handshakeNat64 = "DE"))["AETHER_HANDSHAKE_VIA"] == "nat64:DE" && env(nat.copy(handshakeNat64 = "XX"))["AETHER_HANDSHAKE_VIA"] == "nat64")
-    check("handshake: needs HTTP/3", listOf(Protocol.MASQUE_H2, Protocol.WIREGUARD, Protocol.SMART, Protocol.GOOL_CLASSIC).all {
+    check("handshake: needs HTTP/3 or WireGuard", listOf(Protocol.MASQUE_H2, Protocol.SMART, Protocol.GOOL_CLASSIC).all {
         env(nat.copy(protocol = it)).containsKey("AETHER_HANDSHAKE_VIA").not()
     })
     check("handshake: Gool only when its outer hop is HTTP/3",
@@ -3147,7 +3163,31 @@ fun handshakeTests() {
     check("handshake: a change asks for a reconnect only where it is used",
         nat.restartKey() != h3.restartKey() && nat.restartKey() != nat.copy(handshakeNat64 = "DE").restartKey() &&
             h3.restartKey() == h3.copy(handshakeNat64 = "DE", handshakeRegion = "NL", handshakeProxyRev = 3, goolNat64 = "NL").restartKey() &&
-            EngineConfig(protocol = Protocol.WIREGUARD).let { it.restartKey() == it.copy(handshakeVia = HandshakeVia.NAT64, opener = "stun").restartKey() })
+            EngineConfig(protocol = Protocol.MASQUE_H2).let { it.restartKey() == it.copy(handshakeVia = HandshakeVia.NAT64, opener = "stun").restartKey() })
+
+    // update65: WireGuard hands its handshake over too, through a helper that relays UDP
+    val wgc = EngineConfig(protocol = Protocol.WIREGUARD)
+    check("update65: WireGuard takes NAT64, a link and a proxy", listOf(HandshakeVia.NAT64, HandshakeVia.LINK, HandshakeVia.PROXY).all {
+        Handshake.effective(wgc.copy(handshakeVia = it)) == it
+    } && env(wgc.copy(handshakeVia = HandshakeVia.NAT64, handshakeNat64 = "NL"))["AETHER_HANDSHAKE_VIA"] == "nat64:NL" &&
+        env(wgc.copy(handshakeVia = HandshakeVia.LINK), "socks5://u:p@127.0.0.1:4000")["AETHER_HANDSHAKE_VIA"] == "socks5://u:p@127.0.0.1:4000")
+    check("update65: Psiphon carries TCP only, so WireGuard runs without it", Handshake.effective(wgc.copy(handshakeVia = HandshakeVia.PSIPHON)) == HandshakeVia.OFF &&
+        !env(wgc.copy(handshakeVia = HandshakeVia.PSIPHON)).containsKey("AETHER_HANDSHAKE_VIA") &&
+        Handshake.viaOptions(Protocol.WIREGUARD) == listOf(HandshakeVia.OFF, HandshakeVia.NAT64, HandshakeVia.LINK, HandshakeVia.PROXY) &&
+        Handshake.viaOptions(Protocol.MASQUE_H3) == HandshakeVia.entries)
+    check("update65: nothing from the Germany stand-in reaches WireGuard", wgc.copy(handshakeVia = HandshakeVia.NAT64, handshakeNat64 = "DE").let {
+        !Handshake.psiphonStandsBy(it) && !env(it).containsKey("AETHER_PSIPHON_BIN") && env(it)["AETHER_HANDSHAKE_VIA"] == "nat64:DE" &&
+            ConnectPolicy.firstPassTimeoutMs(it) == ConnectPolicy.firstPassTimeoutMs(wgc) + 60_000L
+    })
+    check("update65: WireGuard needs a SOCKS5 proxy", Handshake.proxyFor(wgc, "127.0.0.1:1080") == "socks5://127.0.0.1:1080" &&
+        Handshake.proxyFor(wgc, "http://127.0.0.1:8080") == null && Handshake.proxyFor(h3, "http://127.0.0.1:8080") == "http://127.0.0.1:8080")
+    check("update65: IPv6-only is turned into IPv4 for WireGuard too, and the choice asks for a reconnect",
+        env(wgc.copy(handshakeVia = HandshakeVia.NAT64, ipMode = "v6"))["AETHER_IP"] == "v4" &&
+            wgc.restartKey() != wgc.copy(handshakeVia = HandshakeVia.NAT64).restartKey() &&
+            wgc.restartKey() == wgc.copy(handshakeVia = HandshakeVia.PSIPHON).restartKey())
+    check("update65: the hardened retry keeps WireGuard and its handshake", wgc.copy(handshakeVia = HandshakeVia.LINK).hardened().let {
+        it.protocol == Protocol.WIREGUARD && Handshake.effective(it) == HandshakeVia.LINK
+    })
 
     check("opener: sent for HTTP/3 only", env(h3.copy(opener = "stun"))["AETHER_OPENER"] == "stun" &&
         !env(h3.copy(protocol = Protocol.MASQUE_H2, opener = "stun")).containsKey("AETHER_OPENER") &&

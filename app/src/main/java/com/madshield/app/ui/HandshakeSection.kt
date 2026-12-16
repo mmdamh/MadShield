@@ -21,6 +21,7 @@ import com.madshield.app.R
 import com.madshield.app.core.Chain
 import com.madshield.app.core.ConnectionState
 import com.madshield.app.core.EngineConfig
+import com.madshield.app.core.EngineKind
 import com.madshield.app.core.Handshake
 import com.madshield.app.core.HandshakeVia
 import com.madshield.app.core.PrivacyChain
@@ -68,15 +69,18 @@ fun HandshakeSection(config: EngineConfig, state: ConnectionState, onUpdate: ((E
                 MadMore(stringResource(R.string.hs_help))
             }
         } else {
-            HandshakeVia.entries.forEachIndexed { i, via ->
+            val wireGuard = config.protocol == Protocol.WIREGUARD
+            // The saved choice stays when the protocol cannot use it (Psiphon with WireGuard): it shows as Off, which is what runs.
+            val shown = Handshake.effective(config.copy(engineKind = EngineKind.WARP))
+            Handshake.viaOptions(config.protocol).forEachIndexed { i, via ->
                 if (i > 0) MadDivider()
                 MadChoice(
                     title = stringResource(viaTitle(via)), subtitle = stringResource(viaLine(via)),
-                    selected = config.handshakeVia == via,
+                    selected = shown == via,
                     onClick = { onUpdate { it.copy(handshakeVia = via) } }
                 )
             }
-            AnimatedContent(targetState = config.handshakeVia, transitionSpec = { Motion.crossfade }, label = "hs-body") { via ->
+            AnimatedContent(targetState = shown, transitionSpec = { Motion.crossfade }, label = "hs-body") { via ->
                 Column(Modifier.fillMaxWidth()) {
                     when (via) {
                         HandshakeVia.OFF -> Unit
@@ -89,7 +93,7 @@ fun HandshakeSection(config: EngineConfig, state: ConnectionState, onUpdate: ((E
                                 leadingFlag = if (country.isEmpty()) null else flagOf(country),
                                 onClick = { natPicker = true }
                             )
-                            if (country == "DE") MadPad(vertical = 8.dp) { MadNotice(stringResource(R.string.hs_nat64_de_note)) }
+                            if (country == "DE" && !wireGuard) MadPad(vertical = 8.dp) { MadNotice(stringResource(R.string.hs_nat64_de_note)) }
                             if (country in Handshake.NAT64_UNSURE) MadPad(vertical = 8.dp) { MadNotice(stringResource(R.string.hs_nat64_unsure_note)) }
                         }
                         HandshakeVia.PSIPHON -> {
@@ -114,6 +118,12 @@ fun HandshakeSection(config: EngineConfig, state: ConnectionState, onUpdate: ((E
                             ProxyEditor(onUpdate)
                         }
                     }
+                }
+            }
+            if (wireGuard && shown != HandshakeVia.OFF) {
+                MadDivider()
+                MadPad(vertical = 8.dp) {
+                    MadNotice(stringResource(if (shown == HandshakeVia.NAT64) R.string.hs_wg_nat64_note else R.string.hs_wg_note))
                 }
             }
             MadDivider()

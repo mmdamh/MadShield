@@ -78,13 +78,11 @@ data class FrontPlan(
 object FrontGuard {
     enum class Verdict { OK, STALE_FAKE_IP, RESERVED }
 
-    /** 100.64.0.0/10: the network hev hands fake addresses out of (mapdns network/netmask in hev.yaml). */
-    fun inMapNetwork(a: ByteArray): Boolean =
-        a.size == 4 && (a[0].toInt() and 0xff) == 100 && (a[1].toInt() and 0xc0) == 64
+    /** The pool the engines hand fake addresses out of ([FakeIp.POOL_CIDR]). */
+    fun inMapNetwork(a: ByteArray): Boolean = FakeIp.inPool(a)
 
-    /** 198.18.0.0/15: benchmarking range that holds hev's DNS address (198.18.0.2). */
-    fun inDnsRange(a: ByteArray): Boolean =
-        a.size == 4 && (a[0].toInt() and 0xff) == 198 && (a[1].toInt() and 0xfe) == 18
+    /** 198.18.0.0/15: benchmarking block that holds the mapped DNS address (198.18.0.2); the pool is inside it. */
+    fun inDnsRange(a: ByteArray): Boolean = FakeIp.inBlock(a)
 
     /**
      * A fake address that reaches the front as an IP means hev no longer remembers its name (hev was

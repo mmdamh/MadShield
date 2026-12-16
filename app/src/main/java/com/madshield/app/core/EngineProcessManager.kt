@@ -224,8 +224,11 @@ class EngineProcessManager(private val context: Context) {
                     is LinkParse.Err -> throw EnginePreflightException("Handshake from abroad (your link): " + LinkMessages.english(r))
                 }
             }
-            HandshakeVia.PROXY -> proxyUrl = Handshake.normalizeProxy(handshake.proxy)
-                ?: throw EnginePreflightException("Handshake from abroad: write a valid proxy first (socks5://host:port or http://host:port).")
+            HandshakeVia.PROXY -> proxyUrl = Handshake.proxyFor(config, handshake.proxy)
+                ?: throw EnginePreflightException(
+                    if (config.protocol == Protocol.WIREGUARD) "Handshake from abroad: WireGuard needs a SOCKS5 proxy that relays UDP (socks5://host:port); an HTTP proxy cannot carry it."
+                    else "Handshake from abroad: write a valid proxy first (socks5://host:port or http://host:port)."
+                )
         }
         val chainDir = when (chain) {
             PrivacyChain.PSIPHON -> File(context.filesDir, "psiphon")

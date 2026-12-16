@@ -289,3 +289,25 @@ Material 3, not copied (ZedSecure is AGPL-3.0). Fonts are OFL, see
 - The same core takes a burst of packets per loop turn and skips idle TCP connections.
 - Balanced and Light set `TOKIO_WORKER_THREADS=1` (not with Tor). Auto keeps one thread per CPU.
 - All numbers come from a 2-CPU x86 build machine, not from a phone.
+
+## WireGuard handshake from abroad, and the fake IP pool (update65)
+
+- Core `20c3cc8`: `--handshake-via` also works with `--wg`. The WireGuard handshake leaves through a helper and the same
+  session then continues from the phone's own line (WireGuard follows the peer to the address of the last authenticated
+  packet). Helpers that can carry UDP: the user's link (the helper sing-box's SOCKS5 inbound relays UDP), a SOCKS5 proxy
+  with UDP ASSOCIATE, and a public NAT64 dialled straight from the phone (needs IPv6 there). Psiphon and an HTTP proxy
+  carry TCP only, so the app does not offer them with WireGuard (`Handshake.viaOptions`) and a saved choice of them runs as Off.
+- The helper and the phone's line must reach the SAME Cloudflare datacenter. Cloudflare keeps the exit from the first
+  handshake of a key, so the core probes nothing from the phone first (no scan: pinned or default `162.159.192.1:2408`).
+  If the data probes after the move get no answer the connection fails and retries; it never stays on the helper.
+- Fake IP pool: one definition in `core/FakeIp.kt` (198.19.0.0/16, DNS address 198.18.0.2) used by hev's `mapdns`,
+  sing-box's `fakeip` server, `FrontGuard` and `UdpGuard`. It was 100.64.0.0/10, the carrier-grade NAT range: sing-box
+  treats every address of its pool as fake, so a real host there (carrier service, Tailscale) gave
+  "missing fakeip record". Confirmed in the pinned sing-box: `route/route.go` returns that error when the pool contains
+  the address and the store has no record, and `dns/transport/fakeip/store.go` uses memory storage unless
+  `experimental.cache_file.store_fakeip` is on.
+- The sing-box TUN engine now writes `experimental.cache_file` (`store_fakeip`, `flush_interval 5s`) to
+  `cacheDir/singtun/fakeip-cache.db`, so a restart of the engine inside a session keeps the names apps were given. The
+  file holds domain names: it is deleted when the service is destroyed and, at the next start, when it is older than 30 minutes.
+  The goldens in `tests/pure/golden-singtun/` carry the new pool and a new `singtun-fakeip-cache.json`; the real
+  `sing-box check` in CI is what validates them (not run on the build machine: no Go toolchain access).
