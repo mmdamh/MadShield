@@ -292,14 +292,20 @@ Material 3, not copied (ZedSecure is AGPL-3.0). Fonts are OFL, see
 
 ## WireGuard handshake from abroad, and the fake IP pool (update65)
 
-- Core `20c3cc8`: `--handshake-via` also works with `--wg`. The WireGuard handshake leaves through a helper and the same
-  session then continues from the phone's own line (WireGuard follows the peer to the address of the last authenticated
-  packet). Helpers that can carry UDP: the user's link (the helper sing-box's SOCKS5 inbound relays UDP), a SOCKS5 proxy
-  with UDP ASSOCIATE, and a public NAT64 dialled straight from the phone (needs IPv6 there). Psiphon and an HTTP proxy
-  carry TCP only, so the app does not offer them with WireGuard (`Handshake.viaOptions`) and a saved choice of them runs as Off.
-- The helper and the phone's line must reach the SAME Cloudflare datacenter. Cloudflare keeps the exit from the first
-  handshake of a key, so the core probes nothing from the phone first (no scan: pinned or default `162.159.192.1:2408`).
-  If the data probes after the move get no answer the connection fails and retries; it never stays on the helper.
+- Core `9cc6138`: `--handshake-via` also works with `--wg`. The first WireGuard handshake leaves through a helper
+  (that is where Cloudflare reads the exit); then a SECOND handshake with the same keys is sent from the phone's own
+  line, and that session is the one that carries the data. Helpers that can carry UDP: the user's link (the helper
+  sing-box's SOCKS5 inbound relays UDP), a SOCKS5 proxy with UDP ASSOCIATE, and a public NAT64 dialled straight from
+  the phone (needs IPv6 there). Psiphon and an HTTP proxy carry TCP only, so the app does not offer them with
+  WireGuard (`Handshake.viaOptions`) and a saved choice of them runs as Off.
+- First design (1.24.4, core `20c3cc8`) was wrong: it sent the helper session's data packets from this line and
+  expected the server to follow (WireGuard roaming). The owner's logs (VMess link and NAT64 FI/NL, all five tries)
+  show the helper handshake and data plane succeeding and then no answer from this line. Cloudflare does not follow;
+  the owner's own field method is a second handshake, which `move_to_direct` now does.
+- The helper and the phone's line must reach the SAME Cloudflare datacenter (the owner's finding, e.g. both FRA).
+  Which datacenter each reaches is not known by the app. The core probes nothing from the phone first (no scan: pinned
+  or default `162.159.192.1:2408`). If the second handshake gets no answer the connection fails and retries; it never
+  stays on the helper. Whether the second handshake keeps the helper's exit is the owner's report, not verified here.
 - Fake IP pool: one definition in `core/FakeIp.kt` (198.19.0.0/16, DNS address 198.18.0.2) used by hev's `mapdns`,
   sing-box's `fakeip` server, `FrontGuard` and `UdpGuard`. It was 100.64.0.0/10, the carrier-grade NAT range: sing-box
   treats every address of its pool as fake, so a real host there (carrier service, Tailscale) gave
