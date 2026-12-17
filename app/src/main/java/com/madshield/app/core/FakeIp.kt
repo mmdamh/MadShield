@@ -26,4 +26,16 @@ object FakeIp {
     /** 198.18.0.0/15, the whole block: the DNS address lives here and nothing has a reason to dial it. */
     fun inBlock(a: ByteArray): Boolean =
         a.size == 4 && (a[0].toInt() and 0xff) == 198 && (a[1].toInt() and 0xfe) == 18
+
+    /**
+     * How long sing-box tells apps a fake address stays valid (its `DefaultDNSTTL`). Apps and the system keep using an
+     * address that long after the VPN was stopped and started again, so the records must outlive a restart of the
+     * SERVICE by more than this, not only a restart of the engine.
+     */
+    const val DNS_TTL_SECONDS = 600L
+
+    /** A record file older than this belongs to a session no app still holds addresses of: three times the TTL. */
+    const val CACHE_MAX_AGE_MS = 30 * 60 * 1000L
+
+    fun cacheIsStale(lastModifiedMs: Long, nowMs: Long): Boolean = nowMs - lastModifiedMs > CACHE_MAX_AGE_MS
 }

@@ -3,6 +3,7 @@ package com.madshield.app
 import android.app.Application
 import com.madshield.app.core.SettingsStore
 import com.madshield.app.util.RingLogBuffer
+import com.madshield.app.vpn.SingBoxTunEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +24,8 @@ class MadShieldApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The fakeip records of an earlier session hold domain names: once they are too old to matter, they go.
+        scope.launch(Dispatchers.IO) { runCatching { SingBoxTunEngine.expireCache(this@MadShieldApp) } }
         scope.launch {
             runCatching {
                 SettingsStore(this@MadShieldApp).configFlow.map { it.debugLog }.distinctUntilChanged().collect { RingLogBuffer.debug = it }

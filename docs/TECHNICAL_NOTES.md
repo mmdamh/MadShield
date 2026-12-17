@@ -302,7 +302,12 @@ Material 3, not copied (ZedSecure is AGPL-3.0). Fonts are OFL, see
   the address and the store has no record, and `dns/transport/fakeip/store.go` uses memory storage unless
   `experimental.cache_file.store_fakeip` is on.
 - The sing-box TUN engine now writes `experimental.cache_file` (`store_fakeip`, `flush_interval 5s`) to
-  `cacheDir/singtun/fakeip-cache.db`, so a restart of the engine inside a session keeps the names apps were given. The
-  file holds domain names: it is deleted when the service is destroyed and, at the next start, when it is older than 30 minutes.
+  `cacheDir/singtun/fakeip-cache.db`. sing-box answers a fake address with a TTL of 600 s (`C.DefaultDNSTTL`), so apps
+  keep dialling it for ten minutes after the VPN was stopped and started again. 1.24.4 to 1.24.7 deleted the file when
+  the service ended, so every reconnect began with a burst of "missing fakeip record" (seen on the phone, 3 s after the
+  start, and again for minutes). Since 1.24.8 a stop keeps the file; it is deleted at the next start of the service or
+  of the app when older than 30 minutes (`FakeIp.CACHE_MAX_AGE_MS`, three times the TTL). It holds domain names in the
+  app's own cache folder for that time; clearing the app's cache removes it at once. Zero-log is about logs and the
+  in-memory buffers, and that is unchanged.
   The goldens in `tests/pure/golden-singtun/` carry the new pool and a new `singtun-fakeip-cache.json`; the real
   `sing-box check` in CI is what validates them (not run on the build machine: no Go toolchain access).

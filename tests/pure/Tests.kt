@@ -469,6 +469,9 @@ fun dohTests() {
     check("update65: one definition of the fake IP pool", FakeIp.POOL_CIDR == "198.19.0.0/16" && SingBoxTunConfig.FAKEIP_RANGE == FakeIp.POOL_CIDR &&
         Chain.MAPDNS_ADDRESS == FakeIp.DNS_ADDRESS && !FakeIp.inPool(ipb(FakeIp.DNS_ADDRESS)) && FakeIp.inBlock(ipb(FakeIp.DNS_ADDRESS)) &&
         FakeIp.inBlock(ipb("198.19.0.1")) && FakeIp.inPool(ipb(FakeIp.POOL_NETWORK)) && FakeIp.POOL_NETMASK == "255.255.0.0")
+    check("update66: the fakeip records outlive a restart of the service by more than the TTL apps were told, and expire after that",
+        FakeIp.CACHE_MAX_AGE_MS > FakeIp.DNS_TTL_SECONDS * 1000L && !FakeIp.cacheIsStale(1_000_000L, 1_000_000L + 10 * 60_000L) &&
+            !FakeIp.cacheIsStale(1_000_000L, 1_000_000L + FakeIp.CACHE_MAX_AGE_MS) && FakeIp.cacheIsStale(1_000_000L, 1_000_000L + FakeIp.CACHE_MAX_AGE_MS + 1))
     check("guard: ordinary and IPv6 addresses pass, reply codes", FrontGuard.check(ipb("8.8.8.8")) == FrontGuard.Verdict.OK && FrontGuard.check(ByteArray(16)) == FrontGuard.Verdict.OK &&
         FrontGuard.replyCode(FrontGuard.Verdict.STALE_FAKE_IP) == 4 && FrontGuard.replyCode(FrontGuard.Verdict.RESERVED) == 5)
 

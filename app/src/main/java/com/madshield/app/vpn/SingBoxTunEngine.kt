@@ -37,14 +37,24 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
 
         /** The fakeip records (domain names!). It lives in the app's own cache folder, next to the engine's socket. */
         private const val CACHE_FILE = "fakeip-cache.db"
-        /** A record file older than this is from a session that did not end cleanly, and no app still holds its addresses. */
-        private const val CACHE_MAX_AGE_MS = 30 * 60 * 1000L
 
         private fun cacheFile(context: Context) = File(File(context.cacheDir, "singtun"), CACHE_FILE)
 
-        /** Deletes the fakeip records: when the VPN session ends, nothing about where the phone went stays on it. */
+        /** Deletes the fakeip records now. */
         fun wipeCache(context: Context) {
             runCatching { cacheFile(context).delete() }
+        }
+
+        /**
+         * Deletes the records when they are older than [FakeIp.CACHE_MAX_AGE_MS]. A stopped VPN keeps them on purpose:
+         * sing-box tells apps a fake address is good for ten minutes ([FakeIp.DNS_TTL_SECONDS]), so after a stop and a
+         * start (a screen-off cut, a network change, the user's own toggle) the apps still dial the OLD addresses, and
+         * without their records every one of those connections fails with "missing fakeip record". The file is in the
+         * app's own cache folder and goes at the next start of the service or of the app once it is that old.
+         */
+        fun expireCache(context: Context) {
+            val file = cacheFile(context)
+            if (file.isFile && FakeIp.cacheIsStale(file.lastModified(), System.currentTimeMillis())) wipeCache(context)
         }
 
         /** The binary is optional in the build (the CI job may have failed): see [selectTunEngine]. */
@@ -105,10 +115,14 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
         } catch (e: IllegalArgumentException) {
             return@withContext StartResult.Failed("sing-box TUN engine: ${e.message}")
         }
-        // A restart inside a session keeps the names its apps were given; a file left by a session that crashed does not
-        // outlive its welcome (the app-private folder is the only place it ever is).
+        // A restart, of the engine or of the whole service, keeps the names its apps were given for as long as they hold
+        // them; an older file does not outlive its welcome (the app-private folder is the only place it ever is).
+        expireCache(context)
         val cache = cacheFile(context)
-        if (cache.isFile && System.currentTimeMillis() - cache.lastModified() > CACHE_MAX_AGE_MS) wipeCache(context)
+        RingLogBuffer.append(
+            if (cache.isFile) "[singtun] fakeip records kept from before: ${cache.length() / 1024} KB, ${(System.currentTimeMillis() - cache.lastModified()) / 1000} s old"
+            else "[singtun] no fakeip records from before"
+        )
         val json = SingBoxTunConfig.render(
             config.effectiveMtu, config.socksPort, config.mappedDnsActive, config.tunRejectsUdp,
             cachePath = cache.absolutePath
