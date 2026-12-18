@@ -72,12 +72,16 @@ object PowerPolicy {
  * - WireGuard keepalive [WG_KEEPALIVE_SECS] s (the standard WireGuard value) instead of 5 s. Mobile NATs keep UDP
  *   mappings far longer than that.
  * - HTTP/2 keepalive [H2_KEEPALIVE_SECS] s instead of 15 s.
+ * - HTTP/3 keepalive [H3_KEEPALIVE_SECS] s instead of 20 s, and the netstack's idle tick [IDLE_TICK_MS] ms instead
+ *   of 250 ms (core variables added in update67; an older core ignores them and keeps its own values).
  */
 object BatterySaver {
     const val WG_HEALTH_SECS = 10
     const val WG_STALE_SECS = 30
     const val WG_KEEPALIVE_SECS = 25
     const val H2_KEEPALIVE_SECS = 30
+    const val H3_KEEPALIVE_SECS = 30
+    const val IDLE_TICK_MS = 1000
 
     /** The stale limit must stay at least three probe intervals, or a single lost probe kills a good tunnel. */
     fun isConsistent(healthSecs: Int = WG_HEALTH_SECS, staleSecs: Int = WG_STALE_SECS): Boolean =
@@ -87,7 +91,9 @@ object BatterySaver {
         "AETHER_WG_HEALTH_SECS" to WG_HEALTH_SECS.toString(),
         "AETHER_WG_STALE_SECS" to WG_STALE_SECS.toString(),
         "AETHER_WG_KEEPALIVE" to WG_KEEPALIVE_SECS.toString(),
-        "AETHER_MASQUE_H2_KEEPALIVE_SECS" to H2_KEEPALIVE_SECS.toString()
+        "AETHER_MASQUE_H2_KEEPALIVE_SECS" to H2_KEEPALIVE_SECS.toString(),
+        "AETHER_MASQUE_H3_KEEPALIVE_SECS" to H3_KEEPALIVE_SECS.toString(),
+        "AETHER_NETSTACK_IDLE_TICK_MS" to IDLE_TICK_MS.toString()
     )
 }
 

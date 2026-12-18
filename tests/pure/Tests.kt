@@ -212,6 +212,7 @@ fun main() {
     stabilityTests()
     connectionViewTests()
     uiOptionTests()
+    setupTests()
 
     println(if (fails == 0) "ALL PASSED" else "$fails FAILED")
     if (fails > 0) kotlin.system.exitProcess(1)
@@ -1063,11 +1064,15 @@ fun routeFrontTests() {
         check("update15: saver values are consistent (stale >= 3 probe intervals)", BatterySaver.isConsistent())
         check("update15: inconsistent pair is detected", !BatterySaver.isConsistent(healthSecs = 10, staleSecs = 20))
         val sv = BatterySaver.env()
-        check("update15: saver env has exactly the four variables",
-            sv.keys == setOf("AETHER_WG_HEALTH_SECS", "AETHER_WG_STALE_SECS", "AETHER_WG_KEEPALIVE", "AETHER_MASQUE_H2_KEEPALIVE_SECS"))
+        check("update15: saver env has exactly the six variables (two added in update67)",
+            sv.keys == setOf("AETHER_WG_HEALTH_SECS", "AETHER_WG_STALE_SECS", "AETHER_WG_KEEPALIVE", "AETHER_MASQUE_H2_KEEPALIVE_SECS",
+                "AETHER_MASQUE_H3_KEEPALIVE_SECS", "AETHER_NETSTACK_IDLE_TICK_MS"))
         check("update15: saver env values", sv["AETHER_WG_HEALTH_SECS"] == "10" && sv["AETHER_WG_STALE_SECS"] == "30" &&
             sv["AETHER_WG_KEEPALIVE"] == "25" && sv["AETHER_MASQUE_H2_KEEPALIVE_SECS"] == "30")
         check("update15: WireGuard keepalive stays under common 30 s NAT timeouts", BatterySaver.WG_KEEPALIVE_SECS <= 25)
+        check("update67: saver H3 keepalive and idle tick are inside the core's accepted ranges",
+            BatterySaver.H3_KEEPALIVE_SECS in 5..120 && BatterySaver.IDLE_TICK_MS in 50..2000 &&
+                BatterySaver.H3_KEEPALIVE_SECS <= 30)
 
         fun envOf(c: EngineConfig): Map<String, String> {
             val plan = FrontPlan.of(c.effectiveChain, c.dohActive, false, c.socksPort)

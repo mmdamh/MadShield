@@ -112,6 +112,9 @@ class SettingsStore(private val context: Context) {
         val GOOL_NAT64 = stringPreferencesKey("gool_nat64")
         val OPENER = stringPreferencesKey("opener")
         val CERT_CHECK = stringPreferencesKey("cert_check")
+
+        // update67: the saved Setups (names + settings snapshots; links only by id, never the link itself)
+        val SETUPS = stringPreferencesKey("setups")
     }
 
     // ---- Backup (update41). Every stored setting that can be backed up, by type. A key missing here is simply not
@@ -122,7 +125,7 @@ class SettingsStore(private val context: Context) {
         Keys.ZT_TEAM, Keys.EXIT_LOC, Keys.SCAN, Keys.IP_MODE, Keys.NOIZE, Keys.ECH_DNS, Keys.CHAIN, Keys.PSIPHON_REGION,
         Keys.PERF, Keys.DOH_RESOLVERS, Keys.MASQUE_SNI, Keys.TLS_PRESET, Keys.THEME_ID, Keys.DARK_MODE, Keys.CONNECT_STYLE,
         Keys.UI_SURFACE, Keys.UI_DENSITY, Keys.UI_FONT, Keys.UI_CONNECT_SIZE, Keys.UI_TAB_STYLE, Keys.UI_HOME_LAYOUT,
-        Keys.HS_VIA, Keys.HS_NAT64, Keys.HS_REGION, Keys.GOOL_NAT64, Keys.OPENER, Keys.CERT_CHECK
+        Keys.HS_VIA, Keys.HS_NAT64, Keys.HS_REGION, Keys.GOOL_NAT64, Keys.OPENER, Keys.CERT_CHECK, Keys.SETUPS
     ).associateBy { it.name }
     private val backupBoolKeys = listOf(
         Keys.KILL_SWITCH, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
@@ -311,8 +314,12 @@ class SettingsStore(private val context: Context) {
     }
 
     /** Same single-transaction rule as [updateUi]. [transform] must have no side effects (it may run again on a retry). */
-    suspend fun update(transform: (EngineConfig) -> EngineConfig) {
+    suspend fun update(transform: (EngineConfig) -> EngineConfig) = update(transform) { }
+
+    /** [alsoWrite] runs in the same transaction (used to mark the active Setup together with the settings it holds). */
+    suspend fun update(transform: (EngineConfig) -> EngineConfig, alsoWrite: (MutablePreferences) -> Unit) {
         context.dataStore.edit { p ->
+            alsoWrite(p)
             val current = transform(readConfig(p))
             p[Keys.MODE] = current.mode.name
             p[Keys.PROTOCOL] = current.protocol.name
@@ -364,6 +371,38 @@ class SettingsStore(private val context: Context) {
             val region = Chain.normalizeRegion(current.psiphonRegion)
             if (region == null) p.remove(Keys.PSIPHON_REGION) else p[Keys.PSIPHON_REGION] = region
         }
+    }
+
+    // ---- Setups (update67)
+    val setupsFlow: Flow<SetupBook> = context.dataStore.data.map { Setups.decode(it[Keys.SETUPS]) }
+
+    suspend fun saveSetups(transform: (SetupBook) -> SetupBook) {
+        context.dataStore.edit { p ->
+            val next = transform(Setups.decode(p[Keys.SETUPS]))
+            if (next.items.isEmpty()) p.remove(Keys.SETUPS) else p[Keys.SETUPS] = Setups.encode(next)
+        }
+    }
+
+    /**
+     * Switches to one Setup: the saved link first (when the Setup uses the custom chain), then every setting and the
+     * "active" mark in ONE store transaction. A deleted link or a Keystore failure changes nothing at all.
+     */
+    suspend fun applySetup(id: String): SetupApply {
+        val snap = context.dataStore.data.first()
+        val book = Setups.decode(snap[Keys.SETUPS])
+        val setup = book.items.firstOrNull { it.id == id } ?: return SetupApply.NotFound
+        val links = loadLinkBook()
+        val r = Setups.resolve(book, id, readConfig(snap), links)
+        if (r !is SetupApply.Ready) return r
+        val linkId = r.linkId
+        if (linkId != null && links.activeId != linkId) {
+            if (!saveLinkBook(LinkProfiles.activate(links, linkId))) return SetupApply.StoreFailed
+        }
+        update({ Setups.applyTo(it, setup) }) { p ->
+            val current = Setups.decode(p[Keys.SETUPS])
+            p[Keys.SETUPS] = Setups.encode(Setups.activate(current, id))
+        }
+        return r
     }
 
     /**
