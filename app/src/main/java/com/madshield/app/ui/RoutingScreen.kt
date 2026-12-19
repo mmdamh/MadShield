@@ -12,11 +12,16 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -35,6 +40,9 @@ import com.madshield.app.core.HandshakeVia
 import com.madshield.app.core.Protocol
 import com.madshield.app.core.RuleLists
 import com.madshield.app.core.RuleTarget
+import com.madshield.app.core.SettingsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.madshield.app.ui.components.MadChips
 import com.madshield.app.ui.components.MadChoice
 import com.madshield.app.ui.components.MadDivider
@@ -65,6 +73,7 @@ fun RoutingScreen(
     onUpdate: ((EngineConfig) -> EngineConfig) -> Unit,
     onOpenBypass: () -> Unit,
     onOpenApps: () -> Unit,
+    onOpenMasque2: () -> Unit,
     bottomClearance: Dp = NavClearance
 ) {
     // Switching the mode while a session exists would orphan it; only allowed when idle/failed.
@@ -75,11 +84,27 @@ fun RoutingScreen(
         bottomClearance = bottomClearance
     ) {
         ModeGroup(config.mode, idle) { m -> onUpdate { it.copy(mode = m) } }
-        ProtocolGroup(config, onUpdate)
+        if (config.engineKind == EngineKind.MASQUE2) Masque2Group(onOpenMasque2) else ProtocolGroup(config, onUpdate)
         ExitSection(config, connectionState, onUpdate, header = stringResource(R.string.route_group_exit))
         // The handshake from abroad exists for WARP only.
         if (config.engineKind == EngineKind.WARP) HandshakeSection(config, connectionState, onUpdate)
         TrafficGroup(config, onUpdate, onOpenBypass, onOpenApps)
+    }
+}
+
+/** With the MASQUE-2 engine there is no WARP protocol to pick: the account is what matters, and it has its own page. */
+@Composable
+private fun Masque2Group(onOpen: () -> Unit) {
+    val ctx = LocalContext.current
+    val store = remember { SettingsStore(ctx.applicationContext) }
+    var name by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { name = withContext(Dispatchers.IO) { store.loadMasque2Book().active?.name ?: "" } }
+    MadGroup(header = stringResource(R.string.m2_title)) {
+        MadRow(
+            name?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.m2_no_account),
+            subtitle = stringResource(R.string.m2_route_line), icon = Icons.Rounded.VpnKey,
+            value = stringResource(R.string.m2_manage), onClick = onOpen
+        )
     }
 }
 

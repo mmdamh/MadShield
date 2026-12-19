@@ -239,6 +239,8 @@ class MainActivity : ComponentActivity() {
                                             onOpenFirefox = { nav.navigate("fxvpn") },
                                             onOpenRoute = { tab = Tab.Routing },
                                             onOpenDns = { tab = Tab.Dns },
+                                            onOpenMasque2 = { nav.navigate("masque2") },
+                                            onOpenSetups = { nav.navigate("setups") },
                                             prefs = uiPrefs
                                         )
                                         Tab.Dns -> DnsScreen(config, { t -> updateConfig(t) }, connectionState)
@@ -247,11 +249,17 @@ class MainActivity : ComponentActivity() {
                                             connectionState,
                                             onUpdate = { t -> updateConfig(t) },
                                             onOpenBypass = { nav.navigate("bypass") },
-                                            onOpenApps = { nav.navigate("apps") }
+                                            onOpenApps = { nav.navigate("apps") },
+                                            onOpenMasque2 = { nav.navigate("masque2") }
                                         )
                                         Tab.Settings -> SettingsScreen(
                                             config,
                                             onUpdate = { t -> updateConfig(t) },
+                                            onOpenSetups = { nav.navigate("setups") },
+                                            onOpenMasque2 = { nav.navigate("masque2") },
+                                            onOpenProtection = { nav.navigate("protection") },
+                                            onOpenPower = { nav.navigate("power") },
+                                            onOpenAccount = { nav.navigate("account") },
                                             onOpenAppearance = { nav.navigate("appearance") },
                                             onOpenAdvanced = { nav.navigate("advanced") },
                                             onOpenDiagnostics = { nav.navigate("diagnostics") },
@@ -301,6 +309,11 @@ class MainActivity : ComponentActivity() {
                             { nav.popBackStack() }
                         )
                     }
+                    composable("masque2") { Masque2Screen(config, { t -> updateConfig(t) }, { nav.popBackStack() }) }
+                    composable("setups") { SetupsScreen(config, { nav.popBackStack() }) }
+                    composable("protection") { ProtectionScreen(config, { t -> updateConfig(t) }, { nav.popBackStack() }) }
+                    composable("power") { PowerScreen(config, { t -> updateConfig(t) }, { askPermission(it) }, { nav.popBackStack() }) }
+                    composable("account") { AccountScreen(config, { t -> updateConfig(t) }, { nav.popBackStack() }) }
                     composable("backup") { BackupScreen(settingsStore, onBack = { nav.popBackStack() }) }
                     composable("diagnostics") {
                         DiagnosticsScreen(config, connectionState, { t -> updateConfig(t) }, onBack = { nav.popBackStack() })

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -70,6 +71,7 @@ import com.madshield.app.core.ConnectionState
 import com.madshield.app.core.DiagnosticsHub
 import com.madshield.app.core.DnsPresets
 import com.madshield.app.core.EngineConfig
+import com.madshield.app.core.EngineEnv
 import com.madshield.app.core.EngineKind
 import com.madshield.app.core.ExitIpHub
 import com.madshield.app.core.ExitCheck
@@ -126,6 +128,8 @@ fun HomeScreen(
     onOpenFirefox: () -> Unit,
     onOpenRoute: () -> Unit,
     onOpenDns: () -> Unit,
+    onOpenMasque2: () -> Unit,
+    onOpenSetups: () -> Unit,
     prefs: UiPrefs,
     bottomClearance: Dp = NavClearance
 ) {
@@ -135,6 +139,7 @@ fun HomeScreen(
     val socksPort = running?.socksPort ?: config.socksPort
     var showExit by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
+    var showSetups by remember { mutableStateOf(false) }
     val sleepCtx = LocalContext.current
     LaunchedEffect(Unit) { SleepTimer.restore(sleepCtx) }
     val connectedSince = (connectionState as? ConnectionState.Connected)?.sinceMs
@@ -164,14 +169,20 @@ fun HomeScreen(
                 sleep = if (live) ({ showSleep = true }) else null,
                 onOpenLog = onOpenLog
             )
-            // The connection engine. Only offered when this build carries the Foxy core.
+            // The Setup in use: one tap opens the quick switcher.
+            SetupPill(config, onClick = { showSetups = true })
+            // The connection engine. WARP is always there; the others are offered when this build carries them.
             val homeCtx = LocalContext.current
-            if (remember { FxRuntime.isInBuild(homeCtx) }) {
+            val hasFoxy = remember { FxRuntime.isInBuild(homeCtx) }
+            val hasM2 = remember { java.io.File(homeCtx.applicationInfo.nativeLibraryDir, EngineEnv.MASQUE2_BIN).isFile }
+            if (hasFoxy || hasM2 || config.engineKind != EngineKind.WARP) {
+                val engines = buildList {
+                    add(MadSeg(EngineKind.WARP, stringResource(R.string.fx_engine_warp)))
+                    if (hasM2 || config.engineKind == EngineKind.MASQUE2) add(MadSeg(EngineKind.MASQUE2, stringResource(R.string.m2_title)))
+                    if (hasFoxy || config.engineKind == EngineKind.FIREFOX) add(MadSeg(EngineKind.FIREFOX, stringResource(R.string.fx_engine_firefox)))
+                }
                 MadSegments(
-                    options = listOf(
-                        MadSeg(EngineKind.WARP, stringResource(R.string.fx_engine_warp)),
-                        MadSeg(EngineKind.FIREFOX, stringResource(R.string.fx_engine_firefox))
-                    ),
+                    options = engines,
                     selected = config.engineKind,
                     onSelect = { k -> onUpdate { it.copy(engineKind = k) } },
                     enabled = connectionState is ConnectionState.Idle || connectionState is ConnectionState.Error
@@ -195,6 +206,15 @@ fun HomeScreen(
                     MadRow(
                         stringResource(R.string.fx_tile_title), subtitle = stringResource(R.string.fx_tile_sub),
                         icon = Icons.Rounded.Language, onClick = onOpenFirefox
+                    )
+                }
+            }
+
+            if (config.engineKind == EngineKind.MASQUE2) {
+                MadGroup {
+                    MadRow(
+                        stringResource(R.string.m2_tile_title), subtitle = stringResource(R.string.m2_tile_sub),
+                        icon = Icons.Rounded.VpnKey, onClick = onOpenMasque2
                     )
                 }
             }
@@ -233,6 +253,7 @@ fun HomeScreen(
     if (showExit && live) {
         ExitIpSheet(socksPort, vpnMode = config.mode == ConnectionMode.VPN, onDismiss = { showExit = false })
     }
+    if (showSetups) SetupSwitcherSheet(config, onDismiss = { showSetups = false }, onManage = onOpenSetups)
     if (showSleep && live) {
         SleepTimerSheet(proxyOnly = (running ?: config).mode == ConnectionMode.PROXY_ONLY, onDismiss = { showSleep = false })
     }
@@ -389,6 +410,8 @@ private fun Details(
     MadGroup(header = stringResource(R.string.home_conn_header)) {
         if (config.engineKind == EngineKind.FIREFOX) {
             MadRow(stringResource(R.string.home_row_engine), value = stringResource(R.string.fx_chip))
+        } else if (config.engineKind == EngineKind.MASQUE2) {
+            MadRow(stringResource(R.string.home_row_engine), value = stringResource(R.string.m2_title), onClick = onOpenRoute)
         } else {
             val protocol = protocolShort(shown.protocol) +
                 if (running != null && shown.protocol == Protocol.GOOL && shown.masqueHttp2) ", HTTP/2" else ""

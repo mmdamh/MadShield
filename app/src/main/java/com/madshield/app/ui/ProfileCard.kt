@@ -79,17 +79,22 @@ fun ExitSection(
     header: String
 ) {
     val selected = config.effectiveChain
+    // MASQUE-2 chains only to your own link (Psiphon and Tor do not fit it), and it has no WARP protocol to move.
+    val m2 = config.engineKind == EngineKind.MASQUE2
     var picker by rememberSaveable { mutableStateOf(false) }
 
     fun select(chain: PrivacyChain) = onUpdate { cfg ->
-        val needsFixedProtocol = chain != PrivacyChain.NONE && cfg.protocol == Protocol.SMART
+        val needsFixedProtocol = !m2 && chain != PrivacyChain.NONE && cfg.protocol == Protocol.SMART
         cfg.copy(privacyChain = chain, protocol = if (needsFixedProtocol) Protocol.MASQUE_H2 else cfg.protocol)
     }
 
     MadGroup(header = header, footer = if (state !is ConnectionState.Idle) stringResource(R.string.profile_apply_next) else null) {
         MadPad {
             MadSegments(
-                options = listOf(
+                options = if (m2) listOf(
+                    MadSeg(PrivacyChain.NONE, stringResource(R.string.profile_direct)),
+                    MadSeg(PrivacyChain.SINGBOX, stringResource(R.string.profile_custom))
+                ) else listOf(
                     MadSeg(PrivacyChain.NONE, stringResource(R.string.profile_direct)),
                     MadSeg(PrivacyChain.PSIPHON, stringResource(R.string.profile_psiphon)),
                     MadSeg(PrivacyChain.TOR, stringResource(R.string.profile_tor)),
@@ -135,7 +140,7 @@ fun ExitSection(
                     }
                 )
             )
-            if (selected != PrivacyChain.NONE) {
+            if (selected != PrivacyChain.NONE && !m2) {
                 Text(
                     stringResource(R.string.profile_protocol_note),
                     style = MaterialTheme.typography.bodySmall.followLayout(), color = Mad.colors.inkSub,
