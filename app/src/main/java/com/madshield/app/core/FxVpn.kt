@@ -12,7 +12,9 @@ import java.util.Random
  */
 enum class EngineKind(val stored: String) {
     WARP("warp"),
-    FIREFOX("firefox");
+    FIREFOX("firefox"),
+    /** update67: the second MASQUE engine (native/masque2), separate from the WARP core; see [Masque2]. */
+    MASQUE2("masque2");
 
     companion object {
         /** Unknown or missing values mean the default, so a damaged setting can never select nothing. */

@@ -47,11 +47,14 @@ data class RestartKey(
     /** update61: a UDP switch only needs a reconnect when the sing-box TUN engine (not a front) carries the refusal. */
     val tunRejectsUdp: Boolean,
     /** What the handshake-from-abroad, Gool exit, opener and certificate settings come to for this protocol. */
-    val handshake: List<String>
+    val handshake: List<String>,
+    /** update67: the active MASQUE-2 account and its last change; "" for every other engine. */
+    val masque2: String
 )
 
 fun EngineConfig.restartKey(): RestartKey {
-    val foxy = engineKind == EngineKind.FIREFOX
+    // Foxy and MASQUE-2 do not read the WARP core's settings: changing those must not ask for a reconnect there.
+    val foxy = engineKind != EngineKind.WARP
     return RestartKey(
         mode = mode, engineKind = engineKind,
         // The WARP-only settings are not read by the Foxy engine: changing them must not ask for a reconnect there.
@@ -62,7 +65,7 @@ fun EngineConfig.restartKey(): RestartKey {
         fragment = !foxy && fragment, ech = !foxy && ech, echDns = if (foxy) null else echDns,
         masqueHttp2 = !foxy && masqueHttp2, mtu = effectiveMtu, quickReconnect = !foxy && quickReconnect,
         exitLoc = if (foxy) null else exitLoc,
-        dnsResolvers = if (foxy) emptyList() else dnsResolvers,
+        dnsResolvers = if (engineKind == EngineKind.FIREFOX) emptyList() else dnsResolvers,
         directRules = directRules, blockRules = blockRules,
         appSelectionMode = appSelectionMode, selectedPackages = selectedPackages,
         killSwitchEnabled = killSwitchEnabled,
@@ -88,6 +91,7 @@ fun EngineConfig.restartKey(): RestartKey {
             if (protocol == Protocol.GOOL) goolNat64 else "",
             if (Opener.appliesTo(protocol, masqueHttp2)) opener else "",
             certCheck.name
-        )
+        ),
+        masque2 = if (engineKind == EngineKind.MASQUE2) masque2Rev else ""
     )
 }

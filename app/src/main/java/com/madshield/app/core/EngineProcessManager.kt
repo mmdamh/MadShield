@@ -160,10 +160,14 @@ class EngineProcessManager(private val context: Context) {
     val isRunning: Boolean
         get() = fx?.isAlive ?: (process?.isAlive == true && (singbox?.isAlive != false))
 
+    /** What the MASQUE-2 engine reads from its environment: only timer settings (the account is sent on stdin). */
+    private fun masque2Env(config: EngineConfig): Map<String, String> =
+        if (config.powerSaver) mapOf("MASQUE2_IDLE_TICK_MS" to BatterySaver.IDLE_TICK_MS.toString()) else emptyMap()
+
     /** [chainLink] is the share link of the custom chain; only read when the chain is [PrivacyChain.SINGBOX]. */
     fun start(
         config: EngineConfig, ruleWriter: RuleFileWriter, secretEnv: Map<String, String>, chainLink: String? = null,
-        handshake: HandshakeSecrets = HandshakeSecrets()
+        handshake: HandshakeSecrets = HandshakeSecrets(), masque2: Masque2Account? = null
     ) {
         SniChecker.cancel() // same WARP identity, and on a connect the engine comes first
         stop()
@@ -178,7 +182,15 @@ class EngineProcessManager(private val context: Context) {
 
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
         nativeDirPath = nativeDir.absolutePath
-        val bin = File(nativeDir, EngineEnv.ENGINE_BIN)
+        // update67: the MASQUE-2 engine is its own program (not the WARP core) with the same SOCKS contract.
+        val m2 = config.engineKind == EngineKind.MASQUE2
+        val bin = File(nativeDir, if (m2) EngineEnv.MASQUE2_BIN else EngineEnv.ENGINE_BIN)
+        if (m2 && !bin.isFile) {
+            throw EnginePreflightException("This build has no MASQUE-2 engine for this CPU (libmasque2.so missing). Choose the WARP engine, or update the app.")
+        }
+        if (m2 && masque2 == null) {
+            throw EnginePreflightException("MASQUE-2 needs an account: open More, then MASQUE-2, and add or create one.")
+        }
         preflight(bin, nativeDir)
         checkIntegrity(nativeDir)
 
@@ -237,7 +249,7 @@ class EngineProcessManager(private val context: Context) {
         // Clean slate (pattern from AetherGUI): remove our own leftovers, then make
         // sure the port is really free before binding a new core to it.
         val reaped = CoreProcessGuard.reapOrphans(
-            expectedExecutables = setOf(bin.absolutePath, psiphonBin.absolutePath, singboxBin.absolutePath),
+            expectedExecutables = setOf(bin.absolutePath, psiphonBin.absolutePath, singboxBin.absolutePath, File(nativeDir, EngineEnv.MASQUE2_BIN).absolutePath),
             selfPid = android.os.Process.myPid(),
             appUid = android.os.Process.myUid(),
             kill = { android.os.Process.killProcess(it) },
@@ -255,7 +267,7 @@ class EngineProcessManager(private val context: Context) {
         // DoH this is exactly update10: the front only exists when routing rules need it.
         val dohActive = config.dohActive
         val ruleMatcher = if (routesFile != null) RouteMatcher.fromFile(routesFile) else null
-        val plan = FrontPlan.of(chain, dohActive, ruleMatcher != null && !ruleMatcher.isEmpty, config.socksPort, config.udpEffective, config.tunRejectsUdp)
+        val plan = FrontPlan.of(chain, dohActive, ruleMatcher != null && !ruleMatcher.isEmpty, config.socksPort, config.udpEffective, config.tunRejectsUdp, coreEnforcesRules = !m2)
         probePort = plan.upstreamPort
 
         // DoH resolvers are built BEFORE the engine is launched, so a bad setting can never leave a process behind.
@@ -284,7 +296,7 @@ class EngineProcessManager(private val context: Context) {
             )
         }
 
-        val env = EngineEnvironment.build(
+        val env = if (m2) masque2Env(config) else EngineEnvironment.build(
             config = config,
             configFilePath = File(context.filesDir, "aether.toml").absolutePath,
             tmpDirPath = context.cacheDir.absolutePath,
@@ -306,8 +318,9 @@ class EngineProcessManager(private val context: Context) {
             putAll(env)
         }
 
-        // Log the NON-secret part of the configuration only.
-        RingLogBuffer.append(
+        // Log the NON-secret part of the configuration only (MASQUE-2 gets its account on stdin, never here).
+        if (m2) RingLogBuffer.append("[engine] starting ${bin.name} " + env.entries.joinToString(" ") { "${it.key}=${it.value}" })
+        else RingLogBuffer.append(
             "[engine] starting ${bin.name} " +
                 env.filterKeys { it.startsWith("AETHER_") && !it.contains("SECRET") && !it.contains("TOKEN") }
                     .entries.joinToString(" ") {
@@ -318,7 +331,19 @@ class EngineProcessManager(private val context: Context) {
         synchronized(tail) { tail.clear() }
         lastExit = null
         val p = try { pb.start() } catch (t: Throwable) { stopHelper(); throw t }
-        runCatching { p.outputStream.close() } // closed stdin => EOF, never a blocked prompt
+        if (m2 && masque2 != null) {
+            // The account goes in as ONE line on stdin (never argv or environment); stdin then stays open: its end ends the engine.
+            val line = Masque2.settingsJson(
+                masque2, "127.0.0.1:${plan.corePort}", if (config.powerSaver) BatterySaver.H3_KEEPALIVE_SECS else 20,
+                config.effectiveMtu, config.udpEffective, config.dnsResolvers
+            )
+            try {
+                p.outputStream.write((line + "\n").toByteArray(Charsets.UTF_8))
+                p.outputStream.flush()
+            } catch (t: Throwable) { p.destroy(); stopHelper(); throw IllegalStateException("Could not hand the account to the MASQUE-2 engine: ${t.message}") }
+        } else {
+            runCatching { p.outputStream.close() } // closed stdin => EOF, never a blocked prompt
+        }
         process = p
 
         if (frontOptions != null) {

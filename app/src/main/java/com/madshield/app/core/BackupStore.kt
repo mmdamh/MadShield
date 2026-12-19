@@ -28,7 +28,7 @@ object BackupStore {
             out[part] = when (part) {
                 BackupPart.USAGE -> UsageFile.read(ctx.filesDir).all().size
                 BackupPart.SECRETS -> store.loadLinkBook().profiles.size + (if (store.getServiceTokenSecret().isNullOrBlank()) 0 else 1) +
-                    (if (store.getHandshakeProxy().isNullOrBlank()) 0 else 1)
+                    (if (store.getHandshakeProxy().isNullOrBlank()) 0 else 1) + store.loadMasque2Book().items.size
                 else -> entries.filter { BackupKeys.partOf(it.key) == part }.sumOf { size(it) }
             }
         }

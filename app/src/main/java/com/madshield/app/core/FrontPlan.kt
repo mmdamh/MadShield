@@ -45,9 +45,14 @@ data class FrontPlan(
          */
         fun of(
             chain: PrivacyChain, dohActive: Boolean, rulesNonEmpty: Boolean, publicPort: Int, udpEnabled: Boolean = true,
-            engineRejectsUdp: Boolean = false
+            engineRejectsUdp: Boolean = false,
+            /**
+             * update67: false for an engine that has no routing rules of its own (MASQUE-2). Then the front is the only rule
+             * engine even without a chain, so domain rules, DoH and FakeIP work exactly as they do with a chain.
+             */
+            coreEnforcesRules: Boolean = true
         ): FrontPlan {
-            val front = dohActive || (chain != PrivacyChain.NONE && rulesNonEmpty) || (!udpEnabled && !engineRejectsUdp)
+            val front = dohActive || ((chain != PrivacyChain.NONE || !coreEnforcesRules) && rulesNonEmpty) || (!udpEnabled && !engineRejectsUdp)
             val corePort = if (chain == PrivacyChain.NONE && !front) publicPort else Chain.UNDERLAY_PORT
             val chainPort = when {
                 chain == PrivacyChain.NONE -> null
@@ -64,7 +69,7 @@ data class FrontPlan(
                 // Without a chain the core still sees the UDP the front relays and every IP the front connects to,
                 // so it keeps enforcing block/direct for UDP and for IP-based rules, exactly as in update10.
                 // With a chain the core never sees app traffic and the front is the only rule engine.
-                coreGetsRoutes = chain == PrivacyChain.NONE || !front,
+                coreGetsRoutes = coreEnforcesRules && (chain == PrivacyChain.NONE || !front),
                 localDoh = dohActive
             )
         }

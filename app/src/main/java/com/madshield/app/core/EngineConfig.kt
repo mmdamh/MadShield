@@ -281,19 +281,25 @@ data class EngineConfig(
     val engineKind: EngineKind = EngineKind.WARP,
 
     /** Foxy engine only: what to do with a TCP port Mozilla does not carry (see [FxPortPolicy]). */
-    val fxPortPolicy: FxPortPolicy = FxPortPolicy.BLOCK
+    val fxPortPolicy: FxPortPolicy = FxPortPolicy.BLOCK,
+
+    /**
+     * update67: which MASQUE-2 account is active and when the saved accounts last changed ("id:stamp"), so a change to them
+     * asks for a reconnect like any other setting. The accounts themselves (keys) live in the Keystore store, never here.
+     */
+    val masque2Rev: String = ""
 ) {
     /** The engine is "up" only after something beyond the listening port answered: a chain's announcement, or Mozilla's connection test. */
     val needsReadyWait: Boolean get() = effectiveChain != PrivacyChain.NONE || engineKind == EngineKind.FIREFOX
 
     /** The Foxy engine carries TCP only, so UDP is off for such a connection whatever the setting says. */
-    val udpEffective: Boolean get() = udpEnabled && engineKind == EngineKind.WARP
+    val udpEffective: Boolean get() = udpEnabled && engineKind != EngineKind.FIREFOX
 
     /**
      * update61: UDP is off for a WARP connection and the sing-box TUN engine refuses it with a route rule of its own, so no
      * RouteFront is needed just for that. (Foxy keeps its front: it also hosts the port gate.)
      */
-    val tunRejectsUdp: Boolean get() = !udpEnabled && engineKind == EngineKind.WARP && tunEngine == TunEngineId.SINGBOX_TUN
+    val tunRejectsUdp: Boolean get() = !udpEnabled && engineKind != EngineKind.FIREFOX && tunEngine == TunEngineId.SINGBOX_TUN
 
     /** DoH switched on AND at least one resolver written. */
     val dohEnabled: Boolean get() = dohOn && dohResolvers.isNotEmpty()
@@ -314,7 +320,13 @@ data class EngineConfig(
 
     /** The chain that will really run (none for SMART). */
     val effectiveChain: PrivacyChain
-        get() = if (protocol == Protocol.SMART || engineKind == EngineKind.FIREFOX) PrivacyChain.NONE else privacyChain
+        get() = when {
+            engineKind == EngineKind.FIREFOX -> PrivacyChain.NONE
+            // MASQUE-2 can sit in front of the user's own link; Psiphon and Tor are carried by the WARP core only
+            engineKind == EngineKind.MASQUE2 -> if (privacyChain == PrivacyChain.SINGBOX) PrivacyChain.SINGBOX else PrivacyChain.NONE
+            protocol == Protocol.SMART -> PrivacyChain.NONE
+            else -> privacyChain
+        }
 
     /**
      * Tunnel MTU after clamping to what the chosen transport can carry
@@ -324,6 +336,7 @@ data class EngineConfig(
     val effectiveMtu: Int
         get() {
             if (mtuAuto && engineKind == EngineKind.FIREFOX) return foxyMtu.coerceIn(CoreChoices.MIN_MTU, CoreChoices.FOXY_MAX_MTU)
+            if (engineKind == EngineKind.MASQUE2) return mtu.coerceIn(CoreChoices.MIN_MTU, 1400)
             val cap = when (protocol) {
                 Protocol.GOOL, Protocol.GOOL_CLASSIC -> 1360
                 Protocol.WIREGUARD -> 1420
@@ -390,6 +403,8 @@ object EchFallback {
 object ConnectPolicy {
     const val SCANNED_PASS_MS = 90_000L
     const val SIMPLE_PASS_MS = 45_000L
+    /** MASQUE-2 tries up to a few edge addresses in turn (about 16 s each at worst) before the first pass is called failed. */
+    const val MASQUE2_PASS_MS = 60_000L
 
     /** Extra startup time per chain (AetherGUI: psiphon 120 s for its server list, tor 300 s for the consensus). */
     const val PSIPHON_ALLOWANCE_MS = 120_000L
@@ -406,6 +421,7 @@ object ConnectPolicy {
 
     fun firstPassTimeoutMs(c: EngineConfig): Long =
         if (c.engineKind == EngineKind.FIREFOX) FxVpn.START_ALLOWANCE_MS + chainAllowanceMs(c)
+        else if (c.engineKind == EngineKind.MASQUE2) MASQUE2_PASS_MS + chainAllowanceMs(c)
         else (if (c.protocol == Protocol.WIREGUARD) SIMPLE_PASS_MS else SCANNED_PASS_MS) + chainAllowanceMs(c) +
             Handshake.allowanceMs(c)
 

@@ -311,7 +311,7 @@ class AetherVpnService : VpnService() {
             // here (the engine process died on its own), credit what it carried first; then the recorder counts the new
             // one from zero. Only on a restart: at the first connect the tunnel bridge does not exist yet.
             if (engine.routeTotals() != null) sampleUsage(false)
-            engine.start(config, ruleWriter, secretEnv, settingsStore.chainLinkFor(config), settingsStore.handshakeSecretsFor(config))
+            engine.start(config, ruleWriter, secretEnv, settingsStore.chainLinkFor(config), settingsStore.handshakeSecretsFor(config), settingsStore.masque2For(config))
             usage.routeRestarted()
             val deadlineMs = System.currentTimeMillis() + timeoutMs
             when (SocksProbe.awaitReady(

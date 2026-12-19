@@ -113,7 +113,7 @@ class ProxyOnlyService : Service() {
                 suspend fun startAndWait(c: EngineConfig): SocksProbe.Wait {
                     ensureActive()
                     active = c
-                    engine.start(c, ruleWriter, secretEnv, chainLink, settingsStore.handshakeSecretsFor(c))
+                    engine.start(c, ruleWriter, secretEnv, chainLink, settingsStore.handshakeSecretsFor(c), settingsStore.masque2For(c))
                     val timeout = ConnectPolicy.firstPassTimeoutMs(c)
                     val t0 = System.currentTimeMillis()
                     val w = SocksProbe.awaitReady(
@@ -335,7 +335,7 @@ class ProxyOnlyService : Service() {
         val self = currentCoroutineContext()[Job]
         try {
             // The saved link is read again: the user may have switched it while connected (the live switch updates it).
-            engine.start(c, ruleWriter, secretEnv, settingsStore.chainLinkFor(c) ?: chainLink, settingsStore.handshakeSecretsFor(c))
+            engine.start(c, ruleWriter, secretEnv, settingsStore.chainLinkFor(c) ?: chainLink, settingsStore.handshakeSecretsFor(c), settingsStore.masque2For(c))
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             RingLogBuffer.append("[proxy] restart failed: ${t.message}")

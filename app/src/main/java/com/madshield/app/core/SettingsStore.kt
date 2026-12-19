@@ -115,6 +115,7 @@ class SettingsStore(private val context: Context) {
 
         // update67: the saved Setups (names + settings snapshots; links only by id, never the link itself)
         val SETUPS = stringPreferencesKey("setups")
+        val M2_REV = stringPreferencesKey("masque2_rev")
     }
 
     // ---- Backup (update41). Every stored setting that can be backed up, by type. A key missing here is simply not
@@ -125,7 +126,7 @@ class SettingsStore(private val context: Context) {
         Keys.ZT_TEAM, Keys.EXIT_LOC, Keys.SCAN, Keys.IP_MODE, Keys.NOIZE, Keys.ECH_DNS, Keys.CHAIN, Keys.PSIPHON_REGION,
         Keys.PERF, Keys.DOH_RESOLVERS, Keys.MASQUE_SNI, Keys.TLS_PRESET, Keys.THEME_ID, Keys.DARK_MODE, Keys.CONNECT_STYLE,
         Keys.UI_SURFACE, Keys.UI_DENSITY, Keys.UI_FONT, Keys.UI_CONNECT_SIZE, Keys.UI_TAB_STYLE, Keys.UI_HOME_LAYOUT,
-        Keys.HS_VIA, Keys.HS_NAT64, Keys.HS_REGION, Keys.GOOL_NAT64, Keys.OPENER, Keys.CERT_CHECK, Keys.SETUPS
+        Keys.HS_VIA, Keys.HS_NAT64, Keys.HS_REGION, Keys.GOOL_NAT64, Keys.OPENER, Keys.CERT_CHECK, Keys.SETUPS, Keys.M2_REV
     ).associateBy { it.name }
     private val backupBoolKeys = listOf(
         Keys.KILL_SWITCH, Keys.FRAGMENT, Keys.ECH, Keys.MASQUE_H2, Keys.QUICK_RECONNECT, Keys.NOTIF_SPEED,
@@ -231,7 +232,8 @@ class SettingsStore(private val context: Context) {
             handshakeProxyRev = p[Keys.HS_PROXY_REV] ?: 0,
             goolNat64 = GoolNat64.orDefault(p[Keys.GOOL_NAT64]),
             opener = Opener.orDefault(p[Keys.OPENER]),
-            certCheck = CertCheck.fromStored(p[Keys.CERT_CHECK])
+            certCheck = CertCheck.fromStored(p[Keys.CERT_CHECK]),
+            masque2Rev = p[Keys.M2_REV] ?: ""
         )
 
     val configFlow: Flow<EngineConfig> = context.dataStore.data.map { readConfig(it) }
@@ -458,6 +460,32 @@ class SettingsStore(private val context: Context) {
     fun chainLinkFor(config: EngineConfig): String? =
         if (config.effectiveChain == PrivacyChain.SINGBOX) getChainLink() else null
 
+    // ---- update67: MASQUE-2 accounts (keys): Keystore store only, like the custom links -------------------------------
+
+    /** Empty book when nothing is saved or the Keystore cannot be read. */
+    fun loadMasque2Book(): Masque2Book = runCatching { Masque2.decode(encryptedPrefs.getString("m2_book", null)) }.getOrDefault(Masque2Book())
+
+    /**
+     * Saves the accounts, then stamps the plain store ("active id : time") so a change reaches the reconnect check
+     * ([RestartKey]) without the key ever leaving the Keystore store.
+     * @return false when it could not be saved (Keystore failure), so the UI can say so instead of pretending.
+     */
+    suspend fun saveMasque2Book(book: Masque2Book): Boolean {
+        val ok = writeMasque2Book(book)
+        if (ok) update({ it }) { p -> p[Keys.M2_REV] = "${book.activeId.orEmpty()}:${System.nanoTime().toString(36)}" }
+        return ok
+    }
+
+    /** Only the Keystore part (a backup restore uses this: it runs while nothing is connected). */
+    fun writeMasque2Book(book: Masque2Book): Boolean = runCatching {
+        encryptedPrefs.edit().apply {
+            if (book.items.isEmpty()) remove("m2_book") else putString("m2_book", Masque2.encode(book))
+        }.commit()
+    }.getOrDefault(false)
+
+    /** The active account for [config], and ONLY for the MASQUE-2 engine (the Keystore is not touched otherwise). */
+    fun masque2For(config: EngineConfig): Masque2Account? = if (config.engineKind == EngineKind.MASQUE2) loadMasque2Book().active else null
+
     /** The custom helper proxy of the handshake: it may hold a password, so it lives in the Keystore store. */
     fun getHandshakeProxy(): String? = runCatching { encryptedPrefs.getString("hs_proxy", null) }.getOrNull()
 
@@ -490,6 +518,7 @@ class SettingsStore(private val context: Context) {
         if (book.profiles.isNotEmpty()) out["links"] = LinkProfiles.encode(book)
         getServiceTokenSecret()?.takeIf { it.isNotBlank() }?.let { out["ztSecret"] = it }
         getHandshakeProxy()?.takeIf { it.isNotBlank() }?.let { out["hsProxy"] = it }
+        loadMasque2Book().takeIf { it.items.isNotEmpty() }?.let { out["m2"] = Masque2.encode(it) }
         return out
     }
 
@@ -514,6 +543,15 @@ class SettingsStore(private val context: Context) {
         (m["ztSecret"] as? String)?.takeIf { it.isNotBlank() && it.length <= 4_000 }?.let { setServiceTokenSecret(it); secret = true }
         var proxy = false
         (m["hsProxy"] as? String)?.let { Handshake.normalizeProxy(it) }?.let { if (setHandshakeProxy(it)) proxy = true else failed = true }
+        (m["m2"] as? String)?.let { text ->
+            val incoming = Masque2.decode(text)
+            val current = loadMasque2Book()
+            var merged = current
+            for (a in incoming.items) (Masque2.add(merged, a) as? Masque2Add.Added)?.let { merged = it.book }
+            if (merged.items.size != current.items.size) {
+                if (writeMasque2Book(merged)) added += merged.items.size - current.items.size else failed = true
+            }
+        }
         return SecretsRestore(added, secret, failed, proxy)
     }
 }
