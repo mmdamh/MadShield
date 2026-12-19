@@ -1699,7 +1699,9 @@ fun udpRelayTests() {
         check("udp: a DIRECT rule sends the datagram straight out and returns the answer with the right header",
             body(r) == "D:hi" && r!!.copyOf(10).contentEquals(udpHdrIp("127.0.0.1", dir.port)))
         check("udp: ... without touching the upstream", up.requests.isEmpty() && up.udpSeen.isEmpty())
-        val st = f.udpStats()
+        // the counter of the answer is raised just after the answer is handed on, so give it a moment
+        var st = f.udpStats()
+        for (i in 0 until 50) { if (st.toDirect == 1L && st.fromDirect == 1L) break; Thread.sleep(20); st = f.udpStats() }
         check("udp: direct counters", st.toDirect == 1L && st.fromDirect == 1L && st.toUpstream == 0L)
         // The same flow is listed on the Connections page: UDP, direct, with the bytes of each way.
         val row = f.connections().active.firstOrNull { it.proto == ConnProto.UDP }

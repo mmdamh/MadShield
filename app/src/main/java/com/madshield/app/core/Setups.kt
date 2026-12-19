@@ -221,7 +221,7 @@ object Setups {
     fun duplicate(book: SetupBook, id: String, random: () -> Long): SetupBook {
         val src = book.items.firstOrNull { it.id == id } ?: return book
         if (book.items.size >= MAX_SETUPS) return book
-        val copy = src.copy(id = newId(book.items.map { it.id }.toSet(), random), name = uniqueName(book, cleanName("${src.name} 2")))
+        val copy = src.copy(id = newId(book.items.map { it.id }.toSet(), random), name = copyName(book, src.name))
         return book.copy(items = book.items + copy)
     }
 
@@ -242,6 +242,10 @@ object Setups {
     }
 
     /** Names are unique (case-insensitive) inside the book so the picker and the shortcuts never show two alike. */
+    /** "Home" -> "Home 2", and "Home 2" -> "Home 3" when "Home 2" exists: the number is counted up, not stacked. */
+    private fun copyName(book: SetupBook, name: String): String =
+        uniqueName(book, cleanName(name.replace(Regex(" \\d+$"), "")))
+
     private fun uniqueName(book: SetupBook, name: String): String {
         val taken = book.items.map { it.name.lowercase() }.toSet()
         if (name.lowercase() !in taken) return name

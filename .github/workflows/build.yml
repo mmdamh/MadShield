@@ -520,6 +520,77 @@ jobs:
           path: staged/${{ matrix.abi }}/libfxvpn.so
           retention-days: 1
 
+  # The second MASQUE engine (update67): an independent Rust program in native/masque2 (quinn + rustls, its own small
+  # HTTP/3, its own userspace stack). It is not part of the aether core. It offers the same SOCKS5 port the other cores
+  # offer, so the app's routing rules, DoH and the custom-link chain work in front of it unchanged. Optional like
+  # sing-box: if this job fails the APK is built without libmasque2.so and the profile says it is not in this build.
+  build-native-masque2:
+    name: Build MASQUE-2 engine (${{ matrix.abi }})
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: 1.98.1
+          targets: ${{ matrix.target }}
+
+      - name: Install Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        with:
+          ndk-version: r26d
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+
+      # The engine's own tests run on the build machine (framing, key handling, certificate pinning, the userspace
+      # stack, the SOCKS parts). A failing test stops this job, so the APK ships without the engine rather than with a broken one.
+      - name: Test the engine
+        working-directory: native/masque2
+        run: cargo test --locked
+
+      - name: Build the engine
+        working-directory: native/masque2
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          set -e
+          cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked
+          bin="target/${{ matrix.target }}/release/masque2"
+          test -s "$bin" || { echo "ERROR: masque2 missing"; exit 1; }
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$READELF" -h "$bin" | grep -E 'Class|Machine'
+          needed=$("$READELF" -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+          echo "masque2 NEEDED: $needed"
+          if grep -qx 'libc++_shared.so' <<<"$needed"; then
+            echo "ERROR: masque2 needs libc++_shared.so"; exit 1
+          fi
+
+      - name: Rename to lib*.so (required for Android to extract+exec it) and stage
+        run: |
+          mkdir -p "staged/${{ matrix.abi }}"
+          cp "native/masque2/target/${{ matrix.target }}/release/masque2" "staged/${{ matrix.abi }}/libmasque2.so"
+
+      - name: Upload the engine for this ABI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: masque2-${{ matrix.abi }}
+          path: staged/${{ matrix.abi }}/libmasque2.so
+          retention-days: 1
+
   # Hands the golden configurations (tests/pure/golden, written by the app's own builder and compared
   # byte-for-byte by the pure tests) to the REAL `sing-box check`. Never blocks the APK: a red job here means
   # "sing-box does not accept what the app generates", which you want to know about before a user finds out.
@@ -788,7 +859,7 @@ jobs:
 
   build-apk:
     # build-native-singbox and build-native-singtun are listed so their artifacts are ready; if one failed (continue-on-error) the APK is built without it.
-    needs: [build-native-aether, build-native-tun2socks, build-native-singbox, build-native-singtun, build-native-fxvpn]
+    needs: [build-native-aether, build-native-tun2socks, build-native-singbox, build-native-singtun, build-native-fxvpn, build-native-masque2]
     if: ${{ !cancelled() && needs.build-native-aether.result == 'success' && needs.build-native-tun2socks.result == 'success' }}
     runs-on: ubuntu-24.04
     # Read-only. This job holds the signing key, so it must not be able to publish or write anything.
@@ -829,6 +900,12 @@ jobs:
             else
               echo "NOTE: no Firefox VPN core for $abi in this build (the Firefox VPN engine will say so)"
             fi
+            # optional: only the MASQUE-2 profile needs it
+            if [ -f "dist-native/masque2-$abi/libmasque2.so" ]; then
+              cp "dist-native/masque2-$abi/libmasque2.so" "app/src/main/jniLibs/$abi/"
+            else
+              echo "NOTE: no MASQUE-2 engine for $abi in this build (the profile will say so)"
+            fi
             # optional: only the experimental "sing-box TUN" tunnel engine needs it
             if [ -f "dist-native/singtun-$abi/libsingtun.so" ]; then
               cp "dist-native/singtun-$abi/libsingtun.so" "app/src/main/jniLibs/$abi/"
@@ -866,8 +943,8 @@ jobs:
           out=app/src/main/assets/native_hashes.properties
           echo "# generated by CI, do not edit" > "$out"
           for abi in arm64-v8a; do
-            for f in libaether.so libpsiphon.so libhev-socks5-tunnel.so libaethertun.so libsingbox.so libsingtun.so libfxvpn.so; do
-              [ -f "app/src/main/jniLibs/$abi/$f" ] || continue   # libsingbox.so, libsingtun.so and libfxvpn.so are optional
+            for f in libaether.so libpsiphon.so libhev-socks5-tunnel.so libaethertun.so libsingbox.so libsingtun.so libfxvpn.so libmasque2.so; do
+              [ -f "app/src/main/jniLibs/$abi/$f" ] || continue   # libsingbox.so, libsingtun.so, libfxvpn.so and libmasque2.so are optional
               echo "$abi/$f=$(sha256sum "app/src/main/jniLibs/$abi/$f" | cut -d' ' -f1)" >> "$out"
             done
           done

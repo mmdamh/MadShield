@@ -18,6 +18,7 @@ object EngineEnv {
     const val SINGTUN_BIN = "libsingtun.so"
     /** The Foxy engine (update28), run by [FxCoreProcess]. */
     const val FXVPN_BIN = FxVpn.BIN
+    const val MASQUE2_BIN = "libmasque2.so"
 }
 
 /** Thrown BEFORE the engine is launched when the shipped binary cannot possibly start. */
@@ -921,7 +922,7 @@ class EngineProcessManager(private val context: Context) {
         val dir = nativeDirPath ?: return null
         val bins = linkedMapOf(
             "aether" to EngineEnv.ENGINE_BIN, "psiphon" to EngineEnv.PSIPHON_BIN, "singbox" to EngineEnv.SINGBOX_BIN,
-            "singtun" to EngineEnv.SINGTUN_BIN, "fxvpn" to EngineEnv.FXVPN_BIN
+            "singtun" to EngineEnv.SINGTUN_BIN, "fxvpn" to EngineEnv.FXVPN_BIN, "masque2" to EngineEnv.MASQUE2_BIN
         )
         val out = linkedMapOf<String, Long>()
         for ((name, bin) in bins) {

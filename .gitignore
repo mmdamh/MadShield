@@ -19,3 +19,6 @@ native/hev-socks5-tunnel/
 app/src/main/jniLibs/
 app/src/main/assets_hashes.properties
 native/fxcore-src/
+
+# MASQUE-2 engine build output
+native/masque2/target/

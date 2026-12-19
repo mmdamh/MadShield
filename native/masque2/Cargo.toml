@@ -1,0 +1,31 @@
+[package]
+name = "masque2"
+version = "0.1.0"
+edition = "2021"
+description = "Independent WARP MASQUE engine: a SOCKS5 core over CONNECT-IP (quinn + rustls), separate from the Aether core"
+publish = false
+
+[dependencies]
+tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "io-std", "signal"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
+smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp"] }
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+p256 = { version = "0.13", default-features = false, features = ["arithmetic", "pkcs8", "std"] }
+toml = "0.8"
+thiserror = "2"
+log = "0.4"
+rand = "0.9"
+socket2 = { version = "0.5", features = ["all"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true
