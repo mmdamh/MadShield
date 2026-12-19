@@ -75,6 +75,8 @@ object Setups {
     fun capture(cfg: EngineConfig): Map<String, String> = linkedMapOf(
         "mode" to cfg.mode.name,
         "engine" to cfg.engineKind.stored,
+        // which MASQUE-2 account (its id only, never the key); applying it switches the active account in the Keystore store
+        "m2" to cfg.masque2Rev.substringBefore(':'),
         "protocol" to cfg.protocol.name,
         "chain" to cfg.privacyChain.name,
         "psiphonRegion" to (cfg.psiphonRegion ?: ""),

@@ -400,9 +400,14 @@ class SettingsStore(private val context: Context) {
         if (linkId != null && links.activeId != linkId) {
             if (!saveLinkBook(LinkProfiles.activate(links, linkId))) return SetupApply.StoreFailed
         }
+        // the MASQUE-2 account the Setup was saved with (only when it still exists)
+        val m2Book = loadMasque2Book()
+        val wantM2 = setup.values["m2"]?.takeIf { w -> w.isNotEmpty() && w != m2Book.activeId && m2Book.items.any { it.id == w } }
+        if (wantM2 != null && !writeMasque2Book(Masque2.activate(m2Book, wantM2))) return SetupApply.StoreFailed
         update({ Setups.applyTo(it, setup) }) { p ->
             val current = Setups.decode(p[Keys.SETUPS])
             p[Keys.SETUPS] = Setups.encode(Setups.activate(current, id))
+            if (wantM2 != null) p[Keys.M2_REV] = "$wantM2:${System.nanoTime().toString(36)}"
         }
         return r
     }
