@@ -17,7 +17,12 @@ use crate::config::Config;
 use crate::netstack::{self, StackHandle};
 use crate::{dns, h3};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long one handshake may take. Several endpoints are tried at once, so a silent one costs this once, not once each.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How many endpoints are tried at the same time, and how much later each next one starts. A working first one is
+/// never raced for long: the others only start 250 ms apart and are dropped the moment one handshake succeeds.
+const RACE_WIDTH: usize = 3;
+const RACE_STAGGER: Duration = Duration::from_millis(250);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const SOCKET_BUF: usize = 512 * 1024;
@@ -134,19 +139,69 @@ pub fn client_config(cfg: &Config, tls: rustls::ClientConfig) -> Result<quinn::C
     Ok(client)
 }
 
-async fn session(p: &Params, addr: SocketAddr, stack_tx: &watch::Sender<Option<StackHandle>>, ctl: &mut mpsc::Receiver<Control>) -> End {
-    let endpoint = match make_endpoint(addr) {
-        Ok(e) => e,
-        Err(e) => return End::Failed(format!("udp socket: {e}")),
-    };
-    let connecting = match endpoint.connect_with(p.client.clone(), addr, p.cfg.sni()) {
-        Ok(c) => c,
-        Err(e) => return End::Failed(format!("connect: {e}")),
-    };
-    let conn = match guard(ctl, "handshake", CONNECT_TIMEOUT, async { connecting.await.map_err(|e| e.to_string()) }).await {
-        Ok(c) => c,
-        Err(end) => return end,
-    };
+/// A QUIC connection that finished its handshake, with the endpoint that must stay alive for it.
+struct Dialed {
+    _endpoint: quinn::Endpoint,
+    conn: quinn::Connection,
+    addr: SocketAddr,
+}
+
+async fn dial_one(client: quinn::ClientConfig, sni: String, addr: SocketAddr, delay: Duration) -> Result<Dialed, (SocketAddr, String)> {
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
+    say!("state=connecting endpoint={addr}");
+    let endpoint = make_endpoint(addr).map_err(|e| (addr, format!("udp socket: {e}")))?;
+    let connecting = endpoint.connect_with(client, addr, &sni).map_err(|e| (addr, format!("connect: {e}")))?;
+    match tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting).await {
+        Ok(Ok(conn)) => Ok(Dialed { _endpoint: endpoint, conn, addr }),
+        Ok(Err(e)) => Err((addr, format!("handshake: {e}"))),
+        Err(_) => Err((addr, "handshake: timed out".to_string())),
+    }
+}
+
+/// Tries the endpoints of `chunk` together (each starting a little after the one before) and returns the first
+/// handshake that succeeds. The others are dropped at once.
+async fn race(p: &Params, chunk: &[SocketAddr], ctl: &mut mpsc::Receiver<Control>) -> Result<Dialed, End> {
+    let mut set = tokio::task::JoinSet::new();
+    for (i, a) in chunk.iter().enumerate() {
+        set.spawn(dial_one(p.client.clone(), p.cfg.sni().to_string(), *a, RACE_STAGGER * i as u32));
+    }
+    let mut last = String::from("no endpoint");
+    loop {
+        tokio::select! {
+            joined = set.join_next() => match joined {
+                None => return Err(End::Failed(last)),
+                Some(Ok(Ok(d))) => {
+                    set.abort_all();
+                    return Ok(d);
+                }
+                Some(Ok(Err((addr, why)))) => {
+                    say!("state=down endpoint={addr} reason={why}");
+                    last = why;
+                }
+                Some(Err(_)) => {}
+            },
+            c = ctl.recv() => return Err(match c { Some(Control::Rebind) => End::Retry, _ => End::Quit }),
+        }
+    }
+}
+
+/// The endpoint remembered from the last time a tunnel came up (a missing or damaged file is no problem).
+pub fn load_last_good(cfg: &Config) -> Option<SocketAddr> {
+    let path = cfg.cache_file.as_deref()?;
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn save_last_good(cfg: &Config, addr: SocketAddr) {
+    let Some(path) = cfg.cache_file.as_deref() else { return };
+    if load_last_good(cfg) != Some(addr) {
+        let _ = std::fs::write(path, addr.to_string());
+    }
+}
+
+async fn session(p: &Params, d: Dialed, stack_tx: &watch::Sender<Option<StackHandle>>, ctl: &mut mpsc::Receiver<Control>) -> End {
+    let Dialed { _endpoint, conn, addr } = d;
     let req = match guard(ctl, "connect-ip", REQUEST_TIMEOUT, async {
         h3::open_connect_ip(&conn, p.cfg.authority(), p.cfg.path()).await.map_err(|e| e.to_string())
     })
@@ -212,6 +267,7 @@ async fn session(p: &Params, addr: SocketAddr, stack_tx: &watch::Sender<Option<S
     let started = Instant::now();
     let _ = stack_tx.send(Some(stack));
     say!("state=up endpoint={addr}");
+    save_last_good(&p.cfg, addr);
 
     let reason = tokio::select! {
         e = conn.closed() => format!("connection closed: {e}"),
@@ -235,24 +291,34 @@ async fn session(p: &Params, addr: SocketAddr, stack_tx: &watch::Sender<Option<S
 
 /// Connects, keeps the tunnel up and reconnects for as long as the process lives (until a Quit).
 pub async fn run(p: Params, endpoints: Vec<SocketAddr>, stack_tx: watch::Sender<Option<StackHandle>>, mut ctl: mpsc::Receiver<Control>) {
-    let mut last_good: Option<SocketAddr> = None;
+    let mut last_good: Option<SocketAddr> = load_last_good(&p.cfg);
     let mut round = 0usize;
     loop {
         let mut came_up = false;
-        for addr in order_endpoints(&endpoints, last_good) {
-            say!("state=connecting endpoint={addr}");
-            match session(&p, addr, &stack_tx, &mut ctl).await {
+        let order = order_endpoints(&endpoints, last_good);
+        'chunks: for chunk in order.chunks(RACE_WIDTH) {
+            let dialed = match race(&p, chunk, &mut ctl).await {
+                Ok(d) => d,
+                Err(End::Quit) => return,
+                Err(End::Retry) => {
+                    came_up = true; // a rebind is not a failure: no waiting
+                    break 'chunks;
+                }
+                Err(_) => continue, // none of these answered: the next few
+            };
+            let addr = dialed.addr;
+            match session(&p, dialed, &stack_tx, &mut ctl).await {
                 End::Quit => return,
                 End::Retry => {
-                    came_up = true; // a rebind is not a failure: no waiting
-                    break;
+                    came_up = true;
+                    break 'chunks;
                 }
                 End::Failed(why) => say!("state=down endpoint={addr} reason={why}"),
                 End::Ended(why, up_for) => {
                     say!("state=down endpoint={addr} reason={why} up_secs={}", up_for.as_secs());
                     last_good = Some(addr);
                     came_up = true;
-                    break; // start the next round with this same endpoint first
+                    break 'chunks; // start the next round with this same endpoint first
                 }
             }
         }
@@ -291,5 +357,21 @@ mod tests {
     fn the_backoff_grows_and_stops_at_thirty_seconds() {
         let v: Vec<u64> = (0..9).map(backoff_secs).collect();
         assert_eq!(v, vec![1, 2, 4, 8, 15, 30, 30, 30, 30]);
+    }
+
+    #[test]
+    fn the_last_good_endpoint_survives_a_restart() {
+        let path = std::env::temp_dir().join(format!("m2-last-{}", std::process::id()));
+        let cfg = Config::parse(&format!(
+            "{{\"socks\":\"127.0.0.1:1\",\"private_key\":\"k\",\"endpoints\":[\"1.1.1.1:443\"],\"cache_file\":{:?}}}",
+            path.to_string_lossy()
+        ))
+        .expect("settings");
+        assert_eq!(load_last_good(&cfg), None, "no file yet");
+        save_last_good(&cfg, a("162.159.198.2:443"));
+        assert_eq!(load_last_good(&cfg), Some(a("162.159.198.2:443")));
+        std::fs::write(&path, "not an address").unwrap();
+        assert_eq!(load_last_good(&cfg), None, "a damaged file is ignored");
+        let _ = std::fs::remove_file(&path);
     }
 }

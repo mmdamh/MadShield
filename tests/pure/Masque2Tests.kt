@@ -20,6 +20,28 @@ fun masque2Tests() {
             listOf("162.159.198.2:443", "9.9.9.9:443", "162.159.198.1:443") &&
             Masque2.endpointsFor(Masque2Account("a", "n", key)) == Masque2.DEFAULT_ENDPOINTS)
 
+    // update67 (second part): the WireGuard gateway blocks are not MASQUE gateways; the address family can be chosen
+    check("masque2: WireGuard gateway blocks are told apart from the MASQUE ones",
+        Masque2.isWireGuardEdge("162.159.192.9:443") && Masque2.isWireGuardEdge("188.114.97.1:443") && Masque2.isWireGuardEdge("[2606:4700:d0::a29f:c001]:443") &&
+            !Masque2.isWireGuardEdge("162.159.198.2:443") && !Masque2.isWireGuardEdge("[2606:4700:103::2]:443"))
+    check("masque2: an assigned endpoint inside a WireGuard block is never tried",
+        Masque2.endpointsFor(Masque2Account("a", "n", key, endpoints = listOf("162.159.192.9:443", "9.9.9.9:443"))) == listOf("9.9.9.9:443", "162.159.198.1:443", "162.159.198.2:443"))
+    val both = Masque2Account("a", "n", key, endpoints = listOf("9.9.9.9:443", "[2001:db8::1]:443"))
+    check("masque2: IPv4 only keeps IPv4 addresses, IPv6 only keeps IPv6 and falls back to the built-in IPv6 address",
+        Masque2.endpointsFor(both.copy(ipMode = Masque2.IP_V4)).none { it.startsWith("[") } &&
+            Masque2.endpointsFor(both.copy(ipMode = Masque2.IP_V6)) == listOf("[2001:db8::1]:443", "[2606:4700:103::2]:443") &&
+            Masque2.endpointsFor(Masque2Account("a", "n", key, ipMode = Masque2.IP_V6)) == Masque2.DEFAULT_ENDPOINTS_V6 &&
+            Masque2.endpointsFor(both.copy(ipMode = "nonsense")).size == 4)
+    val fromEngine = Masque2.fromImportOutput("""{"private_key":"$key","addr4":"172.16.0.2","addr6":"","endpoint":"162.159.192.9:443"}""", "WARP") as Masque2Import.Ok
+    check("masque2: the account made by the WARP engine does not keep its WireGuard endpoint", fromEngine.account.endpoints.isEmpty())
+    val withMode = Masque2Account("m0001", "Mode", key, ipMode = Masque2.IP_V6)
+    check("masque2: the address family survives storage and the settings line carries the cache file",
+        Masque2.decode(Masque2.encode(Masque2Book(listOf(withMode), "m0001"))).items.single().ipMode == Masque2.IP_V6 &&
+            Masque2.settingsJson(withMode, "127.0.0.1:1", 20, 1280, true, emptyList(), cacheFile = "/x/m2-last").let { it.contains("cache_file") && it.contains("/x/m2-last") } &&
+            !Masque2.settingsJson(withMode, "127.0.0.1:1", 20, 1280, true, emptyList()).contains("cache_file"))
+    check("masque2: a stored endpoint in a WireGuard block is dropped when the account is read back",
+        Masque2.decode(Masque2.encode(Masque2Book(listOf(Masque2Account("m0002", "Old", key, endpoints = listOf("162.159.192.9:443", "9.9.9.9:443"))), "m0002"))).items.single().endpoints == listOf("9.9.9.9:443"))
+
     check("masque2: a key must look like a key", Masque2.looksLikeKey(key) && Masque2.looksLikeKey("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----") &&
         !Masque2.looksLikeKey("hello world") && !Masque2.looksLikeKey("short"))
 

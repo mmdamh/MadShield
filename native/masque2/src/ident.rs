@@ -150,7 +150,9 @@ impl ServerCertVerifier for PinVerifier {
         if self.pins.iter().any(|p| *p == hash) {
             Ok(ServerCertVerified::assertion())
         } else {
-            Err(TlsError::General("the edge's key is not one that is trusted".into()))
+            // The first bytes of the public key's hash say which key it was, without anything secret in the line.
+            let short: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+            Err(TlsError::General(format!("the edge's key is not one that is trusted (sha256 {short}..)")))
         }
     }
 

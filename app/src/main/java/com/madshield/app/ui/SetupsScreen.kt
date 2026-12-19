@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -293,6 +296,7 @@ internal fun SetupSwitcherSheet(config: EngineConfig, onDismiss: () -> Unit, onM
     val tFail = stringResource(R.string.setups_failed)
 
     MadSheet(onDismiss = onDismiss, title = stringResource(R.string.setups_title)) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
         message?.let { MadPad { MadNotice(it, tone = MadTone.Warn) } }
         if (st.book.items.isEmpty()) {
             MadPad { Text(stringResource(R.string.setups_empty), color = Mad.colors.inkSub, style = MaterialTheme.typography.bodyMedium) }
@@ -312,6 +316,7 @@ internal fun SetupSwitcherSheet(config: EngineConfig, onDismiss: () -> Unit, onM
         }
         MadGroup(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
             MadRow(stringResource(R.string.setups_manage), icon = Icons.Rounded.Bookmarks, onClick = { onDismiss(); onManage() })
+        }
         }
     }
 }

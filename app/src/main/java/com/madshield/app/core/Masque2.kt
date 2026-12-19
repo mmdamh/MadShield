@@ -21,7 +21,9 @@ data class Masque2Account(
     /** Server name in the handshake; "" = the engine's default. */
     val sni: String = "",
     /** Tunnel MTU, 1280..1400; 0 = the engine's default (1280). */
-    val mtu: Int = 0
+    val mtu: Int = 0,
+    /** Which address family the edge is dialled on: [Masque2.IP_AUTO] (both), [Masque2.IP_V4] or [Masque2.IP_V6]. */
+    val ipMode: String = Masque2.IP_AUTO
 )
 
 data class Masque2Book(val items: List<Masque2Account> = emptyList(), val activeId: String? = null) {
@@ -47,6 +49,28 @@ object Masque2 {
     const val MAX_MTU = 1400
     /** The two addresses the edge answers on; used after the account's own list, so a stale one never leaves nothing to try. */
     val DEFAULT_ENDPOINTS = listOf("162.159.198.1:443", "162.159.198.2:443")
+    /** Used only when an account is set to IPv6 only. Not checked from a network that has IPv6, so the list may need a correction. */
+    val DEFAULT_ENDPOINTS_V6 = listOf("[2606:4700:103::2]:443")
+
+    const val IP_AUTO = "auto"
+    const val IP_V4 = "v4"
+    const val IP_V6 = "v6"
+    val IP_MODES = listOf(IP_AUTO, IP_V4, IP_V6)
+    fun cleanIpMode(s: String?): String = s?.trim()?.lowercase()?.takeIf { it in IP_MODES } ?: IP_AUTO
+
+    // The address blocks of Cloudflare's WireGuard gateways. They answer on UDP 443 too, but they are not MASQUE gateways: an
+    // account's "assigned endpoint" often points there, and trying it first costs a failed handshake on every connect.
+    private val WG_V4 = listOf("162.159.192.", "162.159.193.", "162.159.195.", "188.114.96.", "188.114.97.", "188.114.98.", "188.114.99.")
+    private val WG_V6 = listOf("2606:4700:d0:", "2606:4700:d1:", "2606:4700:100:")
+
+    /** True when [endpoint] ("ip:port", as [normalizeEndpoint] writes it) lies in a WireGuard gateway block. */
+    fun isWireGuardEdge(endpoint: String): Boolean {
+        val e = endpoint.trim().lowercase()
+        return if (e.startsWith("[")) WG_V6.any { e.startsWith("[$it") } else WG_V4.any { e.startsWith(it) }
+    }
+
+    /** "[..]:port" is IPv6, anything else is IPv4. */
+    fun isIpv6Endpoint(endpoint: String) = endpoint.trim().startsWith("[")
 
     private val ID_OK = Regex("^[a-z0-9]{4,16}$")
 
@@ -93,8 +117,20 @@ object Masque2 {
         return ok.toList().take(16) to bad
     }
 
-    /** What the engine tries, in order: the account's own list, then the built-in ones (without repeats). */
-    fun endpointsFor(a: Masque2Account): List<String> = (a.endpoints + DEFAULT_ENDPOINTS).distinct()
+    /**
+     * What the engine tries, in order: the account's own list, then the built-in ones (without repeats), without the
+     * WireGuard gateway blocks, and only the family the account is set to. Never empty in practice: each family has a built-in address.
+     */
+    fun endpointsFor(a: Masque2Account): List<String> {
+        val mode = cleanIpMode(a.ipMode)
+        val defaults = if (mode == IP_V6) DEFAULT_ENDPOINTS_V6 else DEFAULT_ENDPOINTS
+        val all = (a.endpoints + defaults).distinct().filterNot(::isWireGuardEdge)
+        return when (mode) {
+            IP_V4 -> all.filterNot(::isIpv6Endpoint)
+            IP_V6 -> all.filter(::isIpv6Endpoint)
+            else -> all
+        }
+    }
 
     // ------------------------------------------------------------------------------------------------ key check
 
@@ -169,7 +205,7 @@ object Masque2 {
                 id = "", name = cleanName(name).ifEmpty { "WARP" }, privateKey = key,
                 addr4 = addrOf(s("addr4")).takeIf { isIpv4(it) }.orEmpty(),
                 addr6 = addrOf(s("addr6")).takeIf { isIpv6(it) }.orEmpty(),
-                endpoints = listOfNotNull(normalizeEndpoint(s("endpoint")))
+                endpoints = listOfNotNull(normalizeEndpoint(s("endpoint"))).filterNot(::isWireGuardEdge)
             )
         )
     }
@@ -177,7 +213,9 @@ object Masque2 {
     // ------------------------------------------------------------------------------------------------ what the engine reads
 
     /** The one settings line for the engine's standard input. Holds the key: never log it. */
-    fun settingsJson(a: Masque2Account, socks: String, keepaliveSecs: Int, mtu: Int, udp: Boolean, dns: List<String>): String {
+    fun settingsJson(
+        a: Masque2Account, socks: String, keepaliveSecs: Int, mtu: Int, udp: Boolean, dns: List<String>, cacheFile: String? = null
+    ): String {
         val m = linkedMapOf<String, Any?>(
             "socks" to socks,
             "private_key" to a.privateKey.trim(),
@@ -190,6 +228,7 @@ object Masque2 {
         )
         if (a.peerPublicKey.isNotBlank()) m["peer_public_key"] = a.peerPublicKey.trim()
         if (a.sni.isNotBlank()) m["sni"] = a.sni.trim()
+        if (!cacheFile.isNullOrBlank()) m["cache_file"] = cacheFile
         val resolvers = dns.map { it.trim() }.filter { isIp(it) }
         if (resolvers.isNotEmpty()) m["dns"] = resolvers
         return MiniJson.write(m, indent = 0).replace(Regex("\\s*\\n\\s*"), "")
@@ -199,7 +238,8 @@ object Masque2 {
     fun summary(a: Masque2Account): String {
         val fam = listOfNotNull("IPv4".takeIf { a.addr4.isNotEmpty() }, "IPv6".takeIf { a.addr6.isNotEmpty() }).joinToString(" + ")
         val n = endpointsFor(a).size
-        return listOfNotNull(fam.ifEmpty { null }, "$n endpoints").joinToString(" · ")
+        val only = when (cleanIpMode(a.ipMode)) { IP_V4 -> "IPv4 edge"; IP_V6 -> "IPv6 edge"; else -> null }
+        return listOfNotNull(fam.ifEmpty { null }, "$n endpoints", only).joinToString(" · ")
     }
 
     // ------------------------------------------------------------------------------------------------ list
@@ -254,7 +294,7 @@ object Masque2 {
             "items" to book.items.map {
                 linkedMapOf<String, Any?>(
                     "id" to it.id, "name" to it.name, "key" to it.privateKey, "peer" to it.peerPublicKey, "a4" to it.addr4, "a6" to it.addr6,
-                    "eps" to it.endpoints, "sni" to it.sni, "mtu" to it.mtu
+                    "eps" to it.endpoints, "sni" to it.sni, "mtu" to it.mtu, "ip" to cleanIpMode(it.ipMode)
                 )
             }
         )
@@ -273,8 +313,9 @@ object Masque2 {
             Masque2Account(
                 id, cleanName(s("name")).ifEmpty { "WARP" }, key, s("peer"),
                 s("a4").takeIf { isIpv4(it) }.orEmpty(), s("a6").takeIf { isIpv6(it) }.orEmpty(),
-                (m["eps"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.let(::normalizeEndpoint) }.distinct().take(16),
-                s("sni"), ((m["mtu"] as? Number)?.toInt() ?: 0).let { if (it == 0) 0 else it.coerceIn(MIN_MTU, MAX_MTU) }
+                (m["eps"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.let(::normalizeEndpoint) }.filterNot(::isWireGuardEdge).distinct().take(16),
+                s("sni"), ((m["mtu"] as? Number)?.toInt() ?: 0).let { if (it == 0) 0 else it.coerceIn(MIN_MTU, MAX_MTU) },
+                cleanIpMode(s("ip"))
             )
         }.distinctBy { it.id }.take(MAX_ACCOUNTS)
         return Masque2Book(items, (root["active"] as? String)?.takeIf { a -> items.any { it.id == a } } ?: items.firstOrNull()?.id)

@@ -63,6 +63,8 @@ class EngineProcessManager(private val context: Context) {
         private const val E2E_TARGET_TIMEOUT_MS = 6_000
         /** How long a switched link gets to prove itself before the previous one is restored. */
         private const val SWAP_VERIFY_MS = 25_000L
+        /** How long the chain waits for the core to accept connections before it gives up starting. */
+        private const val CHAIN_CORE_WAIT_MS = 90_000L
         private const val HELPER_START_MS = 5_000L
         private const val CANCELLED = "\u0000cancelled"
         private const val E2E_EVERY_MS = 90_000L
@@ -108,6 +110,8 @@ class EngineProcessManager(private val context: Context) {
     @Volatile private var singboxExit: EngineExit? = null
     private var singboxPump: Job? = null
     private var singboxReadyJob: Job? = null
+    /** Waits for the core's listener before sing-box starts (see [startChainWhenCoreIsUp]). */
+    private var singboxStarter: Job? = null
     private val singboxTail = ArrayDeque<String>()
     @Volatile private var singboxPort: Int = 0
     /** The handshake helper (a second sing-box, see [SingBoxConfig.buildHelper]); not part of [isRunning]. */
@@ -190,6 +194,9 @@ class EngineProcessManager(private val context: Context) {
         }
         if (m2 && masque2 == null) {
             throw EnginePreflightException("MASQUE-2 needs an account: open More, then MASQUE-2, and add or create one.")
+        }
+        if (m2 && masque2 != null && Masque2.endpointsFor(masque2).isEmpty()) {
+            throw EnginePreflightException("MASQUE-2: this account is set to IPv6 only but has no IPv6 edge address. Add one, or set the address family back to Auto.")
         }
         preflight(bin, nativeDir)
         checkIntegrity(nativeDir)
@@ -335,7 +342,8 @@ class EngineProcessManager(private val context: Context) {
             // The account goes in as ONE line on stdin (never argv or environment); stdin then stays open: its end ends the engine.
             val line = Masque2.settingsJson(
                 masque2, "127.0.0.1:${plan.corePort}", if (config.powerSaver) BatterySaver.H3_KEEPALIVE_SECS else 20,
-                config.effectiveMtu, config.udpEffective, config.dnsResolvers
+                config.effectiveMtu, config.udpEffective, config.dnsResolvers,
+                cacheFile = File(context.filesDir, "m2-last-endpoint").absolutePath
             )
             try {
                 p.outputStream.write((line + "\n").toByteArray(Charsets.UTF_8))
@@ -366,15 +374,12 @@ class EngineProcessManager(private val context: Context) {
         chainWgMtu = config.wgMtu
         ActiveCore.port = plan.corePort
         if (sbLink != null) {
-            try {
-                startSingBox(singboxBin, sbLink, chainLink ?: "", corePort = plan.corePort, listenPort = plan.chainPort ?: config.socksPort)
-            } catch (t: Throwable) {
-                // Nothing may be left running behind a failed start.
-                front?.stop(); front = null
-                p.destroy(); process = null; dying = p
-                stopHelper()
-                throw if (t is IOException) IllegalStateException("Could not start sing-box: ${t.message}") else t
-            }
+            // The chain starts only once the core accepts connections: before that, sing-box (WireGuard above all) dials a
+            // port nobody listens on and fills the log with "connection refused" while it retries (update67).
+            startChainWhenCoreIsUp(
+                p, singboxBin, sbLink, chainLink ?: "", corePort = plan.corePort, listenPort = plan.chainPort ?: config.socksPort,
+                waitMs = if (m2) ConnectPolicy.MASQUE2_PASS_MS else CHAIN_CORE_WAIT_MS
+            )
         }
 
         val stallTracker = TunnelStallTracker()
@@ -644,11 +649,31 @@ class EngineProcessManager(private val context: Context) {
         scope.launch { CoreProcessGuard.stop(sp, 750) }
     }
 
-    private fun startSingBox(bin: File, link: LinkParse.Ok, rawLink: String, corePort: Int, listenPort: Int) {
+    /**
+     * Starts the chain after the core's SOCKS listener answers. Nothing is lost by waiting: the chain cannot carry anything
+     * before the core does. If the core dies or this run is stopped meanwhile, sing-box is never started; if it cannot be
+     * started the reason is kept like any other chain exit, so the connect attempt reports it.
+     */
+    private fun startChainWhenCoreIsUp(core: Process, bin: File, link: LinkParse.Ok, rawLink: String, corePort: Int, listenPort: Int, waitMs: Long) {
         singboxBinFile = bin
         singboxCorePort = corePort
         chainLinkRaw = rawLink
-        launchSingBox(bin, link, corePort, listenPort, null)
+        val gen = generation
+        singboxStarter?.cancel()
+        singboxStarter = scope.launch {
+            val wait = SocksProbe.awaitReady("127.0.0.1", corePort, waitMs, engineAlive = { core.isAlive }, cancelled = { gen != generation || !isActive })
+            when (wait) {
+                SocksProbe.Wait.READY -> try {
+                    launchSingBox(bin, link, corePort, listenPort, gen)
+                } catch (t: Throwable) {
+                    val why = "could not start sing-box: ${t.message}"
+                    RingLogBuffer.append("[singbox] $why")
+                    singboxExit = EngineExit(-1, listOf(why))
+                }
+                SocksProbe.Wait.TIMEOUT -> RingLogBuffer.append("[singbox] not started: the core did not accept connections in time")
+                SocksProbe.Wait.ENGINE_DIED, SocksProbe.Wait.CANCELLED -> Unit
+            }
+        }
     }
 
     /**
@@ -1076,6 +1101,7 @@ class EngineProcessManager(private val context: Context) {
         val sbToStop: Process?
         synchronized(chainLock) {
             generation++ // a live link switch in progress sees this and gives up
+            singboxStarter?.cancel(); singboxStarter = null
             singboxReadyJob?.cancel(); singboxReadyJob = null
             singboxPump?.cancel(); singboxPump = null
             sbToStop = singbox

@@ -4,7 +4,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -49,6 +53,8 @@ import com.madshield.app.ui.components.MadNotice
 import com.madshield.app.ui.components.MadPad
 import com.madshield.app.ui.components.MadRow
 import com.madshield.app.ui.components.MadScreen
+import com.madshield.app.ui.components.MadSeg
+import com.madshield.app.ui.components.MadSegments
 import com.madshield.app.ui.components.MadSheet
 import com.madshield.app.ui.components.MadSwitchRow
 import com.madshield.app.ui.components.MadTag
@@ -258,6 +264,7 @@ private fun EditAccountSheet(
     var addr6 by remember { mutableStateOf(account.addr6) }
     var peer by remember { mutableStateOf(account.peerPublicKey) }
     var newKey by remember { mutableStateOf("") }
+    var ipMode by remember { mutableStateOf(Masque2.cleanIpMode(account.ipMode)) }
     var askDelete by remember { mutableStateOf(false) }
 
     val (goodEndpoints, badEndpoints) = remember(endpoints) { Masque2.parseEndpoints(endpoints) }
@@ -269,64 +276,80 @@ private fun EditAccountSheet(
     val canSave = name.isNotBlank() && badEndpoints.isEmpty() && !keyBad && !mtuBad && !addr4Bad && !addr6Bad
 
     MadSheet(onDismiss = onDismiss, title = stringResource(R.string.m2_edit_title), fullHeight = true) {
-        MadPad {
-            MadTextField(name, { name = it.take(Masque2.MAX_NAME) }, label = stringResource(R.string.m2_name))
-        }
-        MadPad {
-            MadTextField(
-                endpoints, { endpoints = it }, label = stringResource(R.string.m2_endpoints),
-                supporting = if (badEndpoints.isEmpty()) stringResource(R.string.m2_endpoints_help)
-                else stringResource(R.string.m2_endpoints_bad, badEndpoints.joinToString(", ")),
-                error = badEndpoints.isNotEmpty(), singleLine = false, minLines = 2, maxLines = 6, mono = true, ltrText = true,
-                placeholder = Masque2.DEFAULT_ENDPOINTS.first()
-            )
-        }
-        MadFold(stringResource(R.string.m2_advanced), icon = Icons.Rounded.Tune) {
+        Column(Modifier.verticalScroll(rememberScrollState()).imePadding()) {
             MadPad {
-                MadTextField(sni, { sni = it.trim() }, label = stringResource(R.string.m2_sni), mono = true, ltrText = true)
+                MadTextField(name, { name = it.take(Masque2.MAX_NAME) }, label = stringResource(R.string.m2_name))
             }
             MadPad {
                 MadTextField(
-                    mtu, { mtu = it.filter { c -> c.isDigit() }.take(4) }, label = stringResource(R.string.m2_mtu),
-                    error = mtuBad, mono = true, ltrText = true
-                )
-            }
-            MadPad { MadTextField(addr4, { addr4 = it.trim() }, label = stringResource(R.string.m2_addr4), error = addr4Bad, mono = true, ltrText = true) }
-            MadPad { MadTextField(addr6, { addr6 = it.trim() }, label = stringResource(R.string.m2_addr6), error = addr6Bad, mono = true, ltrText = true) }
-            MadPad {
-                MadTextField(
-                    peer, { peer = it }, label = stringResource(R.string.m2_peer), singleLine = false, minLines = 2, maxLines = 5,
-                    mono = true, ltrText = true
+                    endpoints, { endpoints = it }, label = stringResource(R.string.m2_endpoints),
+                    supporting = if (badEndpoints.isEmpty()) stringResource(R.string.m2_endpoints_help)
+                    else stringResource(R.string.m2_endpoints_bad, badEndpoints.joinToString(", ")),
+                    error = badEndpoints.isNotEmpty(), singleLine = false, minLines = 2, maxLines = 6, mono = true, ltrText = true,
+                    placeholder = Masque2.DEFAULT_ENDPOINTS.first()
                 )
             }
             MadPad {
-                MadTextField(
-                    newKey, { newKey = it }, label = stringResource(R.string.m2_key_new), singleLine = false, minLines = 2, maxLines = 5,
-                    error = keyBad, supporting = if (keyBad) stringResource(R.string.m2_key_bad) else null, mono = true, ltrText = true
+                MadSegments(
+                    options = listOf(
+                        MadSeg(Masque2.IP_AUTO, stringResource(R.string.m2_ip_auto)),
+                        MadSeg(Masque2.IP_V4, "IPv4"),
+                        MadSeg(Masque2.IP_V6, "IPv6")
+                    ),
+                    selected = ipMode, onSelect = { ipMode = it }, label = stringResource(R.string.m2_ip)
                 )
+                if (ipMode == Masque2.IP_V6) {
+                    MadNotice(stringResource(R.string.m2_ip_v6_help), modifier = Modifier.padding(top = 8.dp), tone = MadTone.Info)
+                }
             }
-        }
-        MadPad {
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MadButton(
-                    stringResource(R.string.action_save),
-                    onClick = {
-                        onSave(
-                            account.copy(
-                                name = name,
-                                endpoints = goodEndpoints,
-                                sni = sni,
-                                mtu = mtuValue ?: 0,
-                                addr4 = addr4.trim(),
-                                addr6 = addr6.trim(),
-                                peerPublicKey = peer.trim(),
-                                privateKey = if (newKey.isBlank()) account.privateKey else newKey.trim()
+            MadFold(stringResource(R.string.m2_advanced), icon = Icons.Rounded.Tune) {
+                MadPad {
+                    MadTextField(sni, { sni = it.trim() }, label = stringResource(R.string.m2_sni), mono = true, ltrText = true)
+                }
+                MadPad {
+                    MadTextField(
+                        mtu, { mtu = it.filter { c -> c.isDigit() }.take(4) }, label = stringResource(R.string.m2_mtu),
+                        error = mtuBad, mono = true, ltrText = true
+                    )
+                }
+                MadPad { MadTextField(addr4, { addr4 = it.trim() }, label = stringResource(R.string.m2_addr4), error = addr4Bad, mono = true, ltrText = true) }
+                MadPad { MadTextField(addr6, { addr6 = it.trim() }, label = stringResource(R.string.m2_addr6), error = addr6Bad, mono = true, ltrText = true) }
+                MadPad {
+                    MadTextField(
+                        peer, { peer = it }, label = stringResource(R.string.m2_peer), singleLine = false, minLines = 2, maxLines = 5,
+                        mono = true, ltrText = true
+                    )
+                }
+                MadPad {
+                    MadTextField(
+                        newKey, { newKey = it }, label = stringResource(R.string.m2_key_new), singleLine = false, minLines = 2, maxLines = 5,
+                        error = keyBad, supporting = if (keyBad) stringResource(R.string.m2_key_bad) else null, mono = true, ltrText = true
+                    )
+                }
+            }
+            MadPad {
+                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MadButton(
+                        stringResource(R.string.action_save),
+                        onClick = {
+                            onSave(
+                                account.copy(
+                                    name = name,
+                                    endpoints = goodEndpoints,
+                                    sni = sni,
+                                    mtu = mtuValue ?: 0,
+                                    addr4 = addr4.trim(),
+                                    addr6 = addr6.trim(),
+                                    peerPublicKey = peer.trim(),
+                                    ipMode = ipMode,
+                                    privateKey = if (newKey.isBlank()) account.privateKey else newKey.trim()
+                                )
                             )
-                        )
-                    },
-                    enabled = canSave, modifier = Modifier.weight(1f)
-                )
-                MadButton(stringResource(R.string.m2_delete), onClick = { askDelete = true }, kind = MadButtonKind.Danger, modifier = Modifier.weight(1f))
+                        },
+                        enabled = canSave, modifier = Modifier.weight(1f)
+                    )
+                    MadButton(stringResource(R.string.m2_delete), onClick = { askDelete = true }, kind = MadButtonKind.Danger, modifier = Modifier.weight(1f))
+                }
             }
         }
     }

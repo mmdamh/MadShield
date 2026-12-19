@@ -1013,4 +1013,7 @@
     <string name="tile_setup_none">برای ساخت لمس کنید</string>
     <string name="tile_setup_tap">لمس برای بعدی</string>
     <string name="tile_setup_reconnect">برای اعمال دوباره وصل شوید</string>
+    <string name="m2_ip">نوع آدرس لبه</string>
+    <string name="m2_ip_auto">خودکار</string>
+    <string name="m2_ip_v6_help">IPv6 به شبکه‌ای نیاز دارد که IPv6 داشته باشد. یک آدرس IPv6 لبه بالا اضافه کنید، وگرنه آدرس داخلی استفاده می‌شود.</string>
 </resources>

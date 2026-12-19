@@ -1015,4 +1015,7 @@
     <string name="tile_setup_none">Tap to set up</string>
     <string name="tile_setup_tap">Tap for the next</string>
     <string name="tile_setup_reconnect">Reconnect to apply</string>
+    <string name="m2_ip">Edge address family</string>
+    <string name="m2_ip_auto">Auto</string>
+    <string name="m2_ip_v6_help">IPv6 needs a network that has IPv6. Add an IPv6 edge address above, or the built-in one is used.</string>
 </resources>

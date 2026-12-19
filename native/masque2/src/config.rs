@@ -33,6 +33,9 @@ pub struct Config {
     pub dns: Vec<String>,
     #[serde(default = "yes")]
     pub udp: bool,
+    /// A small file where the engine remembers the endpoint that worked last, so the next start tries it first.
+    #[serde(default)]
+    pub cache_file: Option<String>,
 }
 
 fn yes() -> bool {
