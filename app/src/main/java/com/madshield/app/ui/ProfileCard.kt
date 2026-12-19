@@ -40,6 +40,7 @@ import com.madshield.app.R
 import com.madshield.app.core.Chain
 import com.madshield.app.core.ConnectionState
 import com.madshield.app.core.EngineConfig
+import com.madshield.app.core.EngineKind
 import com.madshield.app.core.PrivacyChain
 import com.madshield.app.core.Protocol
 import com.madshield.app.ui.components.MadButton
