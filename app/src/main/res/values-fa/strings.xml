@@ -962,7 +962,13 @@
     <string name="m2_edit_title">ویرایش حساب</string>
     <string name="m2_name">نام</string>
     <string name="m2_endpoints">آدرس‌های لبه (هر خط یکی)</string>
-    <string name="m2_endpoints_help">ip:port. به همین ترتیب امتحان می‌شوند، بعد آدرس‌های داخلی؛ آخرین آدرسی که کار کرد اول می‌رود.</string>
+    <string name="m2_endpoints_help">ip:port، مثلاً 162.159.198.2:443. آخرین آدرسی که کار کرد اول می‌رود.</string>
+    <string name="m2_ep_mode">آدرس‌های لبه</string>
+    <string name="m2_ep_auto">خودکار</string>
+    <string name="m2_ep_custom">فهرست من</string>
+    <string name="m2_ep_auto_help">چندین آدرس لبه را همزمان، با HTTP/3 و HTTP/2 و روی IPv4 و IPv6 امتحان می‌کند و اولین آدرسی را که کار کرد نگه می‌دارد. فهرست لازم ندارد.</string>
+    <string name="m2_ep_custom_help">فقط آدرس‌های زیر استفاده می‌شوند. وقتی یک آدرس مشخص روی شبکهٔ شما کار می‌کند این را بزنید.</string>
+    <string name="m2_endpoints_extra">آدرس‌های اضافه (اختیاری، هر خط یکی)</string>
     <string name="m2_endpoints_bad">فهمیده نشد: %1$s</string>
     <string name="m2_sni">نام سرور (SNI)</string>
     <string name="m2_mtu">MTU (خالی = خودکار)</string>
@@ -1016,7 +1022,7 @@
     <string name="m2_ip">نوع آدرس لبه</string>
     <string name="m2_ip_auto">خودکار</string>
     <string name="m2_transport">نوع اتصال</string>
-    <string name="m2_transport_auto_help">اول HTTP/3 (روی UDP) را امتحان می‌کند و اگر UDP جواب نداد به HTTP/2 (روی TCP) می‌رود.</string>
+    <string name="m2_transport_auto_help">HTTP/3 (روی UDP) را همان لحظه و HTTP/2 (روی TCP) را کمی بعد امتحان می‌کند و هرکدام زودتر وصل شد را نگه می‌دارد.</string>
     <string name="m2_transport_h3_help">فقط HTTP/3 (UDP و QUIC). روی شبکهٔ خوب سریع‌تر است و جایی که UDP بسته است کار نمی‌کند.</string>
     <string name="m2_transport_h2_help">فقط HTTP/2 (روی TCP). جایی که UDP بسته است کار می‌کند؛ روی شبکهٔ پرتلفات کندتر است، چون یک بستهٔ گم‌شده بقیه را نگه می‌دارد.</string>
     <string name="m2_sni_pick">نام سرور در دست‌دادن</string>

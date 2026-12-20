@@ -265,6 +265,7 @@ private fun EditAccountSheet(
     var peer by remember { mutableStateOf(account.peerPublicKey) }
     var newKey by remember { mutableStateOf("") }
     var ipMode by remember { mutableStateOf(Masque2.cleanIpMode(account.ipMode)) }
+    var epMode by remember { mutableStateOf(Masque2.cleanEndpointMode(account.endpointMode)) }
     var transport by remember { mutableStateOf(Masque2.cleanTransport(account.transport)) }
     var congestion by remember { mutableStateOf(Masque2.cleanCongestion(account.congestion)) }
     var askDelete by remember { mutableStateOf(false) }
@@ -283,8 +284,23 @@ private fun EditAccountSheet(
                 MadTextField(name, { name = it.take(Masque2.MAX_NAME) }, label = stringResource(R.string.m2_name))
             }
             MadPad {
+                MadSegments(
+                    options = listOf(
+                        MadSeg(Masque2.EP_AUTO, stringResource(R.string.m2_ep_auto)),
+                        MadSeg(Masque2.EP_CUSTOM, stringResource(R.string.m2_ep_custom))
+                    ),
+                    selected = epMode, onSelect = { epMode = it }, label = stringResource(R.string.m2_ep_mode)
+                )
+                Text(
+                    stringResource(if (epMode == Masque2.EP_AUTO) R.string.m2_ep_auto_help else R.string.m2_ep_custom_help),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+            MadPad {
                 MadTextField(
-                    endpoints, { endpoints = it }, label = stringResource(R.string.m2_endpoints),
+                    endpoints, { endpoints = it },
+                    label = stringResource(if (epMode == Masque2.EP_AUTO) R.string.m2_endpoints_extra else R.string.m2_endpoints),
                     supporting = if (badEndpoints.isEmpty()) stringResource(R.string.m2_endpoints_help)
                     else stringResource(R.string.m2_endpoints_bad, badEndpoints.joinToString(", ")),
                     error = badEndpoints.isNotEmpty(), singleLine = false, minLines = 2, maxLines = 6, mono = true, ltrText = true,
@@ -300,7 +316,7 @@ private fun EditAccountSheet(
                     ),
                     selected = ipMode, onSelect = { ipMode = it }, label = stringResource(R.string.m2_ip)
                 )
-                if (ipMode == Masque2.IP_V6) {
+                if (ipMode == Masque2.IP_V6 && epMode == Masque2.EP_CUSTOM) {
                     MadNotice(stringResource(R.string.m2_ip_v6_help), modifier = Modifier.padding(top = 8.dp), tone = MadTone.Info)
                 }
             }
@@ -385,6 +401,7 @@ private fun EditAccountSheet(
                                     addr6 = addr6.trim(),
                                     peerPublicKey = peer.trim(),
                                     ipMode = ipMode,
+                                    endpointMode = epMode,
                                     transport = transport,
                                     congestion = congestion,
                                     privateKey = if (newKey.isBlank()) account.privateKey else newKey.trim()

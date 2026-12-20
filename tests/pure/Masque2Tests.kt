@@ -67,7 +67,8 @@ fun masque2Tests() {
     check("masque2: MTU and keepalive are clamped", MiniJson.parseObject(Masque2.settingsJson(acc, "127.0.0.1:1", 1, 9000, false, emptyList()))!!.let { (it["mtu"] as Number).toInt() == 1400 && (it["keepalive_secs"] as Number).toInt() == 5 })
     check("masque2: a PEM key survives the one-line form", Masque2.settingsJson(acc.copy(privateKey = "-----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\n"), "127.0.0.1:1", 20, 1280, true, emptyList())
         .let { !it.contains('\n') && MiniJson.parseObject(it)!!["private_key"] == "-----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----" })
-    check("masque2: the summary never shows the key", !Masque2.summary(acc).contains(key.take(12)) && Masque2.summary(acc) == "IPv4 + IPv6 · 3 endpoints")
+    check("masque2: the summary never shows the key", !Masque2.summary(acc).contains(key.take(12)) && Masque2.summary(acc.copy(endpointMode = "custom")) == "IPv4 + IPv6 · 3 endpoints" &&
+        Masque2.summary(acc) == "IPv4 + IPv6 · auto endpoints")
     // update69: HTTP/2 or HTTP/3, the HTTP/3 sender, and the handshake name
     val tr = MiniJson.parseObject(line)!!
     check("masque2: transport and congestion default to auto and cubic and always reach the engine", tr["transport"] == "auto" && tr["congestion"] == "cubic")
@@ -75,6 +76,22 @@ fun masque2Tests() {
     check("masque2: the chosen transport and sender are passed on", h2["transport"] == "h2" && h2["congestion"] == "bbr")
     check("masque2: unknown transport and sender values fall back", Masque2.cleanTransport("quic") == "auto" && Masque2.cleanTransport(" H3 ") == "h3" &&
         Masque2.cleanCongestion("x") == "cubic" && Masque2.cleanCongestion("Reno") == "reno" && Masque2.cleanTransport(null) == "auto")
+    // update70: automatic endpoints (the engine brings the edge's own ranges), or only the account's list
+    check("masque2: automatic is the default and the engine is told the mode and the family",
+        parsed["endpoint_mode"] == "auto" && parsed["family"] == "auto" && Masque2.cleanEndpointMode("x") == "auto" && Masque2.cleanEndpointMode(" Custom ") == "custom")
+    val listedAcc = Masque2Account("e1", "n", key, endpoints = listOf("9.9.9.9:443", "[2001:db8::1]:443", "162.159.192.9:443"))
+    check("masque2: automatic sends only the account's own usable addresses, no built-in ones and no gateway blocks",
+        Masque2.listedFor(listedAcc) == listOf("9.9.9.9:443", "[2001:db8::1]:443") && Masque2.listedFor(Masque2Account("e2", "n", key)).isEmpty() &&
+            Masque2.listedFor(listedAcc.copy(ipMode = Masque2.IP_V6)) == listOf("[2001:db8::1]:443") &&
+            Masque2.listedFor(listedAcc.copy(ipMode = Masque2.IP_V4)) == listOf("9.9.9.9:443"))
+    val autoLine = MiniJson.parseObject(Masque2.settingsJson(Masque2Account("e2", "n", key, ipMode = Masque2.IP_V6), "127.0.0.1:1", 20, 1280, true, emptyList()))!!
+    check("masque2: automatic may send an empty list and passes the family on", (autoLine["endpoints"] as List<*>).isEmpty() && autoLine["family"] == "v6")
+    val customLine = MiniJson.parseObject(Masque2.settingsJson(listedAcc.copy(endpointMode = "custom"), "127.0.0.1:1", 20, 1280, true, emptyList()))!!
+    check("masque2: custom keeps the old list (listedAcc addresses, then the built-in ones)",
+        customLine["endpoint_mode"] == "custom" && (customLine["endpoints"] as List<*>).take(2) == listOf("9.9.9.9:443", "[2001:db8::1]:443") && (customLine["endpoints"] as List<*>).size == 4)
+    val customBook = Masque2Book(listOf(listedAcc.copy(id = "em001", endpointMode = "custom", endpoints = listOf("9.9.9.9:443", "[2001:db8::1]:443"))), "em001")
+    check("masque2: the endpoint mode survives storage and an old account reads as automatic",
+        Masque2.decode(Masque2.encode(customBook)) == customBook && Masque2.decode(Masque2.encode(customBook).replace("\"em\"", "\"zz\"")).items.single().endpointMode == "auto")
     check("masque2: the summary names a forced transport only", Masque2.summary(acc.copy(transport = "h2")).endsWith("HTTP/2") &&
         Masque2.summary(acc.copy(transport = "h3")).endsWith("HTTP/3") && !Masque2.summary(acc).contains("HTTP"))
     val chosen = Masque2Book(listOf(acc.copy(id = "tr001", transport = "h2", congestion = "reno", sni = "yahoo.com")), "tr001")

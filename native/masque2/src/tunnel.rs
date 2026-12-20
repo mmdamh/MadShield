@@ -1,9 +1,13 @@
 //! The tunnel itself: a connection to the edge (QUIC for HTTP/3, or TCP + TLS for HTTP/2), one CONNECT-IP request on
 //! it, and a userspace network stack that turns the IP packets of that request into TCP/UDP sockets for the SOCKS side.
 //!
+//! Connecting is a race: `pick` builds a round of candidates (HTTP/3 together, HTTP/2 a moment later, both address
+//! families, sampled addresses of the edge's own ranges) and the first one that completes the whole opening, handshake
+//! and accepted CONNECT-IP request, wins. The others are dropped at once. A failed round is retried after a second.
+//!
 //! Battery notes: one connection, a keepalive the app can stretch, and nothing that wakes up on a timer while the
 //! tunnel is idle apart from what the netstack and the transport need. Path-MTU probing is only switched on for IPv6
-//! (see `quic_settings`).
+//! (see `quic_settings`). Retries slow down after a few failed rounds.
 
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -13,24 +17,25 @@ use std::time::{Duration, Instant};
 
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::{mpsc, watch};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 
-use crate::config::{Config, Congestion, Transport};
+use crate::config::{Config, Congestion};
 use crate::netstack::{self, StackHandle};
+use crate::pick::{self, Candidate, Inputs, LastGood, Reach, Roster, Slot, Via};
 use crate::{dns, h2, h3};
 
-/// How long one handshake may take. Several candidates are tried at once, so a silent one costs this once, not once each.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How many candidates are tried at the same time, and how much later each next one starts. A working first one is
-/// never raced for long: the others only start 250 ms apart and are dropped the moment one handshake succeeds.
-const RACE_WIDTH: usize = 3;
-const RACE_STAGGER: Duration = Duration::from_millis(250);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long an HTTP/3 attempt may take from the first packet to an accepted CONNECT-IP request.
+const H3_HANDSHAKE: Duration = Duration::from_secs(5);
+const H3_REQUEST: Duration = Duration::from_secs(4);
+/// One absolute limit for a whole HTTP/2 batch (TCP, TLS, HTTP/2 and the request): a batch that has not produced a
+/// winner by then is over and the next one starts with other addresses.
+const H2_BATCH_LIMIT: Duration = Duration::from_millis(3500);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const SOCKET_BUF: usize = 512 * 1024;
 const DATAGRAM_BUF: usize = 512 * 1024;
 const CHANNEL: usize = 512;
-const BACKOFF_STEPS: [u64; 6] = [1, 2, 4, 8, 15, 30];
+/// Seconds to wait after the n-th failed round in a row: quick at first (a network that just came up), slower after.
+const BACKOFF_STEPS: [u64; 10] = [1, 1, 1, 1, 1, 2, 4, 8, 15, 30];
 /// QUIC's own floor for the first packets on IPv6, where a path may carry no more than 1280 bytes in total.
 const V6_INITIAL_MTU: u16 = 1232;
 
@@ -54,100 +59,6 @@ enum End {
 
 macro_rules! say {
     ($($t:tt)*) => { println!($($t)*) };
-}
-
-/// The two ways to reach the edge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Via {
-    H3,
-    H2,
-}
-
-impl Via {
-    fn name(self) -> &'static str {
-        match self {
-            Via::H3 => "h3",
-            Via::H2 => "h2",
-        }
-    }
-}
-
-/// An address together with the server name the handshake presents.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Candidate {
-    pub addr: SocketAddr,
-    pub sni: String,
-}
-
-/// What worked the last time (remembered in the cache file).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LastGood {
-    pub via: Via,
-    pub addr: SocketAddr,
-    pub sni: String,
-}
-
-/// One round of the plan: these candidates, raced together, over this transport.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Step {
-    pub via: Via,
-    pub chunk: Vec<Candidate>,
-}
-
-/// Every address with every name: all addresses with the first name before any with the second, so the first
-/// chunk spreads over addresses while the name is the one the account asked for.
-pub fn candidates(endpoints: &[SocketAddr], snis: &[String]) -> Vec<Candidate> {
-    let mut out: Vec<Candidate> = Vec::new();
-    for sni in snis {
-        for addr in endpoints {
-            let c = Candidate { addr: *addr, sni: sni.clone() };
-            if !out.contains(&c) {
-                out.push(c);
-            }
-        }
-    }
-    out
-}
-
-fn is_last(c: &Candidate, last: &LastGood) -> bool {
-    c.addr == last.addr && (last.sni.is_empty() || c.sni == last.sni)
-}
-
-/// The candidates in the order to try: the one that worked last first, then the rest as listed.
-pub fn order_candidates(list: &[Candidate], last: Option<&LastGood>) -> Vec<Candidate> {
-    let mut out: Vec<Candidate> = Vec::with_capacity(list.len());
-    if let Some(l) = last {
-        if let Some(c) = list.iter().find(|c| is_last(c, l)) {
-            out.push(c.clone());
-        }
-    }
-    for c in list {
-        if !out.contains(c) {
-            out.push(c.clone());
-        }
-    }
-    out
-}
-
-/// The rounds of one pass, in order. HTTP/3 and HTTP/2 only ever use their own transport; Auto asks HTTP/3 first and
-/// lets HTTP/2 take the same candidates right after it, unless HTTP/2 is what worked last.
-pub fn plan(transport: Transport, list: &[Candidate], last: Option<&LastGood>) -> Vec<Step> {
-    let ordered = order_candidates(list, last);
-    let chunks: Vec<Vec<Candidate>> = ordered.chunks(RACE_WIDTH).map(<[Candidate]>::to_vec).collect();
-    let h2_first = matches!(last, Some(l) if l.via == Via::H2 && list.iter().any(|c| is_last(c, l)));
-    let mut steps = Vec::new();
-    for chunk in chunks {
-        match transport {
-            Transport::H3 => steps.push(Step { via: Via::H3, chunk }),
-            Transport::H2 => steps.push(Step { via: Via::H2, chunk }),
-            Transport::Auto => {
-                let (a, b) = if h2_first { (Via::H2, Via::H3) } else { (Via::H3, Via::H2) };
-                steps.push(Step { via: a, chunk: chunk.clone() });
-                steps.push(Step { via: b, chunk });
-            }
-        }
-    }
-    steps
 }
 
 /// Seconds to wait after the `round`-th round in which nothing worked (0-based).
@@ -256,94 +167,164 @@ fn client_config(cfg: &Config, tls: rustls::ClientConfig, v6: bool) -> Result<qu
     Ok(client)
 }
 
-/// A connection that finished its handshake, with what has to stay alive for it.
-enum Link {
-    H3 { endpoint: quinn::Endpoint, conn: quinn::Connection },
-    H2(h2::H2Conn),
+/// What the opening of one candidate needs, cloned into its task.
+#[derive(Clone)]
+struct Ctx {
+    authority: String,
+    path: String,
 }
 
-struct Dialed {
-    link: Link,
+/// A candidate that completed the whole opening.
+struct Won {
     cand: Candidate,
-}
-
-impl Dialed {
-    fn via(&self) -> Via {
-        match self.link {
-            Link::H3 { .. } => Via::H3,
-            Link::H2(_) => Via::H2,
-        }
-    }
+    opened: Opened,
 }
 
 type Failure = (Candidate, String);
 
-async fn dial_h3(client: quinn::ClientConfig, cand: Candidate, delay: Duration) -> Result<Dialed, Failure> {
-    if !delay.is_zero() {
-        tokio::time::sleep(delay).await;
+async fn attempt_h3(client: quinn::ClientConfig, ctx: Ctx, slot: Slot) -> Result<Won, Failure> {
+    let cand = slot.cand;
+    if !slot.delay.is_zero() {
+        tokio::time::sleep(slot.delay).await;
     }
     let (addr, sni) = (cand.addr, cand.sni.clone());
-    say!("state=connecting endpoint={addr} via=h3 sni={sni}");
     let fail = |c: &Candidate, why: String| (c.clone(), format!("h3 sni={}: {why}", c.sni));
     let endpoint = make_endpoint(addr).map_err(|e| fail(&cand, format!("udp socket: {e}")))?;
     let mut connecting = endpoint.connect_with(client, addr, &sni).map_err(|e| fail(&cand, format!("connect: {e}")))?;
     let started = Instant::now();
     // Two stages so a log tells the cases apart: no packet ever comes back (the path or a filter drops them) versus
     // the edge answers but the handshake does not finish (keys, certificate, rejected).
-    match tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting.handshake_data()).await {
+    match tokio::time::timeout(H3_HANDSHAKE, connecting.handshake_data()).await {
         Err(_) => return Err(fail(&cand, "no answer from the edge to the first packets".into())),
         Ok(Err(e)) => return Err(fail(&cand, format!("handshake: {e}"))),
         Ok(Ok(_)) => {}
     }
-    let left = HANDSHAKE_TIMEOUT.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
-    match tokio::time::timeout(left, connecting).await {
-        Ok(Ok(conn)) => Ok(Dialed { link: Link::H3 { endpoint, conn }, cand }),
-        Ok(Err(e)) => Err(fail(&cand, format!("handshake: {e}"))),
-        Err(_) => Err(fail(&cand, "the edge answered but the handshake did not finish".into())),
+    let left = H3_HANDSHAKE.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
+    let conn = match tokio::time::timeout(left, connecting).await {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(e)) => return Err(fail(&cand, format!("handshake: {e}"))),
+        Err(_) => return Err(fail(&cand, "the edge answered but the handshake did not finish".into())),
+    };
+    let req = match tokio::time::timeout(H3_REQUEST, h3::open_connect_ip(&conn, &ctx.authority, &ctx.path)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return Err(fail(&cand, format!("connect-ip: {e}"))),
+        Err(_) => return Err(fail(&cand, "connect-ip: no answer".into())),
+    };
+    if conn.max_datagram_size().is_none() {
+        return Err(fail(&cand, "the edge does not accept datagrams".into()));
+    }
+    Ok(Won { cand, opened: Opened::H3 { endpoint, conn, req } })
+}
+
+async fn attempt_h2(tls: Arc<rustls::ClientConfig>, slot: Slot, deadline: tokio::time::Instant) -> Result<Won, Failure> {
+    let cand = slot.cand;
+    if !slot.delay.is_zero() {
+        tokio::time::sleep(slot.delay).await;
+    }
+    let fail = |c: &Candidate, why: String| (c.clone(), format!("h2 sni={}: {why}", c.sni));
+    let opened = async {
+        let conn = h2::dial(cand.addr, &cand.sni, tls).await?;
+        h2::open(conn).await
+    };
+    match tokio::time::timeout_at(deadline, opened).await {
+        Ok(Ok(link)) => Ok(Won { cand, opened: Opened::H2(link) }),
+        Ok(Err(e)) => Err(fail(&cand, e)),
+        Err(_) => Err(fail(&cand, "no answer in time".into())),
     }
 }
 
-async fn dial_h2(tls: Arc<rustls::ClientConfig>, cand: Candidate, delay: Duration) -> Result<Dialed, Failure> {
-    if !delay.is_zero() {
-        tokio::time::sleep(delay).await;
+/// Collects attempts until one wins (the rest are dropped with the set) or every one has failed.
+async fn first_win(mut set: JoinSet<Result<Won, Failure>>) -> Result<Won, Vec<Failure>> {
+    let mut failures = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(Ok(won)) => return Ok(won),
+            Ok(Err(f)) => failures.push(f),
+            Err(_) => {}
+        }
     }
-    say!("state=connecting endpoint={} via=h2 sni={}", cand.addr, cand.sni);
-    match tokio::time::timeout(HANDSHAKE_TIMEOUT, h2::dial(cand.addr, &cand.sni, tls)).await {
-        Ok(Ok(conn)) => Ok(Dialed { link: Link::H2(conn), cand }),
-        Ok(Err(e)) => Err((cand.clone(), format!("h2 sni={}: {e}", cand.sni))),
-        Err(_) => Err((cand.clone(), format!("h2 sni={}: handshake timed out", cand.sni))),
-    }
+    Err(failures)
 }
 
-/// Tries the candidates of `step` together (each starting a little after the one before) and returns the first
-/// handshake that succeeds. The others are dropped at once.
-async fn race(p: &Params, step: &Step, ctl: &mut mpsc::Receiver<Control>) -> Result<Dialed, End> {
-    let mut set = tokio::task::JoinSet::new();
-    for (i, c) in step.chunk.iter().enumerate() {
-        let delay = RACE_STAGGER * i as u32;
-        match step.via {
-            Via::H3 => set.spawn(dial_h3(p.quic_for(&c.addr), c.clone(), delay)),
-            Via::H2 => set.spawn(dial_h2(p.tls_h2.clone(), c.clone(), delay)),
-        };
+async fn drive_h3(p: Arc<Params>, slots: Vec<Slot>, start: Duration) -> Result<Won, Vec<Failure>> {
+    tokio::time::sleep(start).await;
+    let ctx = Ctx { authority: p.cfg.authority().to_string(), path: p.cfg.path().to_string() };
+    let mut set = JoinSet::new();
+    for slot in slots {
+        set.spawn(attempt_h3(p.quic_for(&slot.cand.addr), ctx.clone(), slot));
     }
-    let mut last = String::from("no endpoint");
+    first_win(set).await
+}
+
+/// The batches one after the other; each has one absolute limit.
+async fn drive_h2(p: Arc<Params>, batches: Vec<Vec<Slot>>, start: Duration) -> Result<Won, Vec<Failure>> {
+    tokio::time::sleep(start).await;
+    let mut all = Vec::new();
+    for batch in batches {
+        let deadline = tokio::time::Instant::now() + H2_BATCH_LIMIT;
+        let mut set = JoinSet::new();
+        for slot in batch {
+            set.spawn(attempt_h2(p.tls_h2.clone(), slot, deadline));
+        }
+        match first_win(set).await {
+            Ok(won) => return Ok(won),
+            Err(mut f) => all.append(&mut f),
+        }
+    }
+    Err(all)
+}
+
+/// One round: both transports at once (each on its own start time); the first complete opening wins.
+async fn race(p: &Arc<Params>, roster: Roster, ctl: &mut mpsc::Receiver<Control>) -> Result<Won, End> {
+    let mut drivers: JoinSet<Result<Won, Vec<Failure>>> = JoinSet::new();
+    if !roster.h3.is_empty() {
+        drivers.spawn(drive_h3(p.clone(), roster.h3, roster.h3_start));
+    }
+    if !roster.h2.is_empty() {
+        drivers.spawn(drive_h2(p.clone(), roster.h2, roster.h2_start));
+    }
+    let mut failures: Vec<Failure> = Vec::new();
     loop {
         tokio::select! {
-            joined = set.join_next() => match joined {
-                None => return Err(End::Failed(last)),
-                Some(Ok(Ok(d))) => {
-                    set.abort_all();
-                    return Ok(d);
-                }
-                Some(Ok(Err((cand, why)))) => {
-                    say!("state=down endpoint={} reason={why}", cand.addr);
-                    last = why;
-                }
+            joined = drivers.join_next() => match joined {
+                None => return Err(End::Failed(describe(&failures))),
+                Some(Ok(Ok(won))) => return Ok(won), // the set drops here and aborts the other driver and its attempts
+                Some(Ok(Err(mut f))) => failures.append(&mut f),
                 Some(Err(_)) => {}
             },
             c = ctl.recv() => return Err(match c { Some(Control::Rebind) => End::Retry, _ => End::Quit }),
         }
     }
+}
+
+/// One line for the state, and a few details for the log: the most telling reasons, once each.
+fn describe(failures: &[Failure]) -> String {
+    if failures.is_empty() {
+        return "no candidate".to_string();
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for (cand, why) in failures {
+        // the reason without the name, so the same reason from many addresses counts once
+        let bare = why.split_once(": ").map(|(_, r)| r.to_string()).unwrap_or_else(|| why.clone());
+        let line = format!("{} {}", why.split(' ').next().unwrap_or(""), bare);
+        if !seen.contains(&line) {
+            say!("detail: endpoint={} {why}", cand.addr);
+            seen.push(line);
+        }
+        if seen.len() >= 4 {
+            break;
+        }
+    }
+    let last = &failures[failures.len() - 1];
+    format!("{} candidates failed, e.g. {}", failures.len(), last.1)
+}
+
+/// What each family can reach right now: connecting a UDP socket sends nothing, it only needs a route.
+fn reach() -> Reach {
+    fn route(local: &str, remote: &str) -> bool {
+        std::net::UdpSocket::bind(local).and_then(|s| s.connect(remote)).is_ok()
+    }
+    Reach { v4: route("0.0.0.0:0", "8.8.8.8:53"), v6: route("[::]:0", "[2001:4860:4860::8888]:53") }
 }
 
 /// The candidate remembered from the last time a tunnel came up (a missing or damaged file is no problem).
@@ -467,29 +448,18 @@ fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_stack_tx: mp
     }
 }
 
-async fn session(p: &Params, d: Dialed, stack_tx: &watch::Sender<Option<StackHandle>>, ctl: &mut mpsc::Receiver<Control>) -> End {
-    let via = d.via();
-    let Dialed { link, cand } = d;
-    let opened = match link {
-        Link::H3 { endpoint, conn } => {
-            let req = match guard(ctl, "connect-ip", REQUEST_TIMEOUT, async {
-                h3::open_connect_ip(&conn, p.cfg.authority(), p.cfg.path()).await.map_err(|e| e.to_string())
-            })
-            .await
-            {
-                Ok(r) => r,
-                Err(end) => return end,
-            };
-            if conn.max_datagram_size().is_none() {
-                return End::Failed("the edge does not accept datagrams".into());
-            }
-            Opened::H3 { endpoint, conn, req }
+impl Opened {
+    fn via(&self) -> Via {
+        match self {
+            Opened::H3 { .. } => Via::H3,
+            Opened::H2(_) => Via::H2,
         }
-        Link::H2(c) => match guard(ctl, "connect-ip", REQUEST_TIMEOUT, h2::open(c, p.cfg.authority(), p.cfg.path())).await {
-            Ok(l) => Opened::H2(l),
-            Err(end) => return end,
-        },
-    };
+    }
+}
+
+async fn session(p: &Params, won: Won, stack_tx: &watch::Sender<Option<StackHandle>>, ctl: &mut mpsc::Receiver<Control>) -> End {
+    let Won { cand, opened } = won;
+    let via = opened.via();
     // The inner MTU: what the user set, or less when the first QUIC packets cannot carry it (stream id and context id
     // take two bytes of every datagram).
     let mtu = match &opened {
@@ -541,49 +511,83 @@ async fn session(p: &Params, d: Dialed, stack_tx: &watch::Sender<Option<StackHan
     End::Ended(reason, started.elapsed())
 }
 
+/// Waits `secs` (a rebind cuts it short and resets the count). False when the app said quit.
+async fn pause(secs: u64, failed: &mut usize, ctl: &mut mpsc::Receiver<Control>) -> bool {
+    tokio::select! {
+        _ = tokio::time::sleep(Duration::from_secs(secs)) => true,
+        c = ctl.recv() => match c { Some(Control::Rebind) => { *failed = 0; true } _ => false },
+    }
+}
+
 /// Connects, keeps the tunnel up and reconnects for as long as the process lives (until a Quit).
-pub async fn run(p: Params, endpoints: Vec<SocketAddr>, stack_tx: watch::Sender<Option<StackHandle>>, mut ctl: mpsc::Receiver<Control>) {
+pub async fn run(p: Params, stack_tx: watch::Sender<Option<StackHandle>>, mut ctl: mpsc::Receiver<Control>) {
+    let p = Arc::new(p);
+    let listed = p.cfg.listed();
+    let snis = p.cfg.snis();
     let mut last_good: Option<LastGood> = load_last_good(&p.cfg);
-    let list = candidates(&endpoints, &p.cfg.snis());
-    say!("transport={} congestion={:?} candidates={}", p.cfg.transport().name(), p.cfg.congestion(), list.len());
-    let mut round = 0usize;
+    say!(
+        "transport={} congestion={:?} endpoints={} mode={}",
+        p.cfg.transport().name(),
+        p.cfg.congestion(),
+        listed.len(),
+        if p.cfg.auto_endpoints() { "auto" } else { "custom" }
+    );
+    // rounds in a row in which nothing worked: also the rotation of names and listed addresses
+    let mut failed = 0usize;
     loop {
-        let mut came_up = false;
-        'steps: for step in plan(p.cfg.transport(), &list, last_good.as_ref()) {
-            let dialed = match race(&p, &step, &mut ctl).await {
-                Ok(d) => d,
-                Err(End::Quit) => return,
-                Err(End::Retry) => {
-                    came_up = true; // a rebind is not a failure: no waiting
-                    break 'steps;
+        let roster = {
+            let mut rng = rand::rng();
+            pick::roster(
+                &Inputs {
+                    transport: p.cfg.transport(),
+                    family: p.cfg.family(),
+                    reach: reach(),
+                    auto: p.cfg.auto_endpoints(),
+                    listed: &listed,
+                    snis: &snis,
+                    last: last_good.as_ref(),
+                    round: failed,
+                },
+                &mut rng,
+            )
+        };
+        let (h3n, h2n) = roster.count();
+        say!("state=connecting h3={h3n} h2={h2n} round={failed}");
+        let won = match race(&p, roster, &mut ctl).await {
+            Ok(w) => w,
+            Err(End::Quit) => return,
+            Err(End::Retry) => {
+                failed = 0; // a rebind is not a failure: no waiting
+                continue;
+            }
+            Err(End::Failed(why)) | Err(End::Ended(why, _)) => {
+                say!("state=down reason={why}");
+                if !pause(backoff_secs(failed), &mut failed, &mut ctl).await {
+                    return;
                 }
-                Err(_) => continue, // none of these answered: the next few
-            };
-            let good = LastGood { via: dialed.via(), addr: dialed.cand.addr, sni: dialed.cand.sni.clone() };
-            match session(&p, dialed, &stack_tx, &mut ctl).await {
-                End::Quit => return,
-                End::Retry => {
-                    came_up = true;
-                    break 'steps;
+                failed += 1;
+                continue;
+            }
+        };
+        let good = LastGood { via: won.opened.via(), addr: won.cand.addr, sni: won.cand.sni.clone() };
+        match session(&p, won, &stack_tx, &mut ctl).await {
+            End::Quit => return,
+            End::Retry => failed = 0,
+            End::Failed(why) => {
+                say!("state=down endpoint={} reason={} via={}", good.addr, why, good.via.name());
+                if !pause(backoff_secs(failed), &mut failed, &mut ctl).await {
+                    return;
                 }
-                End::Failed(why) => say!("state=down endpoint={} reason={} via={}", good.addr, why, good.via.name()),
-                End::Ended(why, up_for) => {
-                    say!("state=down endpoint={} reason={why} up_secs={}", good.addr, up_for.as_secs());
-                    last_good = Some(good);
-                    came_up = true;
-                    break 'steps; // start the next round with this same candidate first
+                failed += 1;
+            }
+            End::Ended(why, up_for) => {
+                say!("state=down endpoint={} reason={why} up_secs={}", good.addr, up_for.as_secs());
+                last_good = Some(good);
+                failed = 0;
+                if up_for < Duration::from_secs(5) && !pause(1, &mut failed, &mut ctl).await {
+                    return; // a session that dies at once must not become a busy loop
                 }
             }
-        }
-        if came_up {
-            round = 0;
-            continue;
-        }
-        let wait = Duration::from_secs(backoff_secs(round));
-        round += 1;
-        tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
-            c = ctl.recv() => match c { Some(Control::Rebind) => { round = 0; } _ => return },
         }
     }
 }
@@ -591,64 +595,16 @@ pub async fn run(p: Params, endpoints: Vec<SocketAddr>, stack_tx: watch::Sender<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pick::Via;
 
     fn a(s: &str) -> SocketAddr {
         s.parse().unwrap()
     }
-    fn c(addr: &str, sni: &str) -> Candidate {
-        Candidate { addr: a(addr), sni: sni.to_string() }
-    }
 
     #[test]
-    fn every_address_meets_every_name_and_the_first_name_spreads_over_addresses() {
-        let eps = [a("1.1.1.1:443"), a("2.2.2.2:443")];
-        let snis = vec!["a.example".to_string(), "b.example".to_string()];
-        let l = candidates(&eps, &snis);
-        assert_eq!(l, vec![c("1.1.1.1:443", "a.example"), c("2.2.2.2:443", "a.example"), c("1.1.1.1:443", "b.example"), c("2.2.2.2:443", "b.example")]);
-        assert_eq!(candidates(&[eps[0], eps[0]], &snis[..1]).len(), 1, "duplicates are dropped");
-    }
-
-    #[test]
-    fn the_last_good_candidate_goes_first_and_nothing_is_lost() {
-        let list = vec![c("1.1.1.1:443", "a"), c("2.2.2.2:443", "a"), c("3.3.3.3:443", "a")];
-        assert_eq!(order_candidates(&list, None), list);
-        let last = LastGood { via: Via::H3, addr: a("3.3.3.3:443"), sni: "a".into() };
-        assert_eq!(order_candidates(&list, Some(&last)), vec![list[2].clone(), list[0].clone(), list[1].clone()]);
-        let stale = LastGood { via: Via::H3, addr: a("9.9.9.9:443"), sni: "a".into() };
-        assert_eq!(order_candidates(&list, Some(&stale)), list, "a stale last-good is ignored");
-        let old_file = LastGood { via: Via::H3, addr: a("2.2.2.2:443"), sni: String::new() };
-        assert_eq!(order_candidates(&list, Some(&old_file))[0], list[1], "a file with no name matches by address");
-    }
-
-    #[test]
-    fn auto_asks_http3_first_and_http2_takes_the_same_candidates_next() {
-        let list = vec![c("1.1.1.1:443", "a"), c("2.2.2.2:443", "a"), c("3.3.3.3:443", "a"), c("4.4.4.4:443", "a")];
-        let steps = plan(Transport::Auto, &list, None);
-        let shape: Vec<(Via, usize)> = steps.iter().map(|s| (s.via, s.chunk.len())).collect();
-        assert_eq!(shape, vec![(Via::H3, 3), (Via::H2, 3), (Via::H3, 1), (Via::H2, 1)]);
-        assert_eq!(steps[0].chunk, steps[1].chunk);
-        let only3 = plan(Transport::H3, &list, None);
-        assert!(only3.iter().all(|s| s.via == Via::H3) && only3.len() == 2);
-        let only2 = plan(Transport::H2, &list, None);
-        assert!(only2.iter().all(|s| s.via == Via::H2) && only2.len() == 2);
-    }
-
-    #[test]
-    fn auto_goes_straight_to_http2_when_that_is_what_worked_last() {
-        let list = vec![c("1.1.1.1:443", "a"), c("2.2.2.2:443", "a")];
-        let last = LastGood { via: Via::H2, addr: a("2.2.2.2:443"), sni: "a".into() };
-        let steps = plan(Transport::Auto, &list, Some(&last));
-        assert_eq!((steps[0].via, steps[1].via), (Via::H2, Via::H3));
-        assert_eq!(steps[0].chunk[0], list[1]);
-        // an HTTP/2 memory of something no longer in the list does not skip HTTP/3
-        let gone = LastGood { via: Via::H2, addr: a("9.9.9.9:443"), sni: "a".into() };
-        assert_eq!(plan(Transport::Auto, &list, Some(&gone))[0].via, Via::H3);
-    }
-
-    #[test]
-    fn the_backoff_grows_and_stops_at_thirty_seconds() {
-        let v: Vec<u64> = (0..9).map(backoff_secs).collect();
-        assert_eq!(v, vec![1, 2, 4, 8, 15, 30, 30, 30, 30]);
+    fn the_backoff_is_quick_first_then_grows_and_stops_at_thirty_seconds() {
+        let v: Vec<u64> = (0..12).map(backoff_secs).collect();
+        assert_eq!(v, vec![1, 1, 1, 1, 1, 2, 4, 8, 15, 30, 30, 30]);
     }
 
     #[test]
@@ -688,5 +644,20 @@ mod tests {
             let _ = quic_settings(&cfg, false);
         }
         assert!(V6_INITIAL_MTU + 48 <= 1280, "an IPv6 packet of the first size fits the guaranteed path");
+    }
+
+    #[test]
+    fn a_round_of_failures_is_described_once_per_reason() {
+        let c1 = Candidate { addr: a("1.1.1.1:443"), sni: "x".into() };
+        let c2 = Candidate { addr: a("2.2.2.2:443"), sni: "y".into() };
+        let f = vec![(c1.clone(), "h3 sni=x: no answer from the edge to the first packets".to_string()), (c2.clone(), "h3 sni=y: no answer from the edge to the first packets".to_string())];
+        let text = describe(&f);
+        assert!(text.starts_with("2 candidates failed"), "{text}");
+        assert_eq!(describe(&[]), "no candidate");
+    }
+
+    #[test]
+    fn the_route_check_does_not_panic() {
+        let _ = reach();
     }
 }

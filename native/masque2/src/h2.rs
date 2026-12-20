@@ -1,8 +1,14 @@
-//! MASQUE over HTTP/2: the same CONNECT-IP request as on HTTP/3, carried on one TCP + TLS connection.
+//! MASQUE over HTTP/2: the same tunnel as on HTTP/3, carried on one TCP + TLS connection.
 //!
-//! The IP packets travel as DATAGRAM capsules inside the body of the request (RFC 9297), because TCP has no datagrams:
-//! `capsule type 0, length, context id 0, IP packet`. Capsules of other types (address assignment and so on) are
-//! skipped by their length. The edge does not pick an ALPN protocol, so we offer `h2` and carry on whatever it answers.
+//! The edge's HTTP/2 flavour is NOT the extended CONNECT of RFC 8441: it is a plain `CONNECT` to
+//! `https://cloudflareaccess.com/` that names the protocol in a header (`cf-connect-proto: cf-connect-ip`), with no
+//! `:protocol`, no `:scheme` and no `:path`. Sending the RFC form makes the edge reset the stream ("unspecific protocol
+//! error"), which is what an earlier build did.
+//!
+//! The IP packets travel as DATAGRAM capsules inside the body of the request, because TCP has no datagrams:
+//! `capsule type 0, length, IP packet`. The packet is the capsule's whole payload: there is no context id in this flavour.
+//! Capsules of other types (address assignment and so on) are skipped by their length. The edge does not always pick an
+//! ALPN protocol, so we offer `h2` and carry on whatever it answers.
 //!
 //! Costs and limits: TCP gives in-order delivery, so a lost segment stalls every flow behind it (head-of-line
 //! blocking) and a TCP flow inside a TCP tunnel can fight over retransmissions. This transport is for networks where
@@ -31,14 +37,28 @@ const PING_TIMEOUT: Duration = Duration::from_secs(10);
 const STREAM_WINDOW: u32 = 1024 * 1024;
 const CONNECTION_WINDOW: u32 = 2 * 1024 * 1024;
 
-/// Appends the capsule that carries one IP packet.
+/// Where the request goes and how it names the protocol. These are facts of the edge, not choices.
+const CONNECT_URI: &str = "https://cloudflareaccess.com/";
+const PROTOCOL_HEADER: &str = "cf-connect-proto";
+
+/// Appends the capsule that carries one IP packet: type, length, the packet itself.
 pub fn datagram_capsule(ip_packet: &[u8], out: &mut BytesMut) {
     let mut head = Vec::with_capacity(10);
     put_varint(&mut head, CAPSULE_DATAGRAM);
-    put_varint(&mut head, 1 + ip_packet.len() as u64);
-    head.push(0); // context id 0: an IP packet
+    put_varint(&mut head, ip_packet.len() as u64);
     out.extend_from_slice(&head);
     out.extend_from_slice(ip_packet);
+}
+
+/// What a DATAGRAM capsule's payload holds: the edge sends the bare IP packet (first byte 0x4X or 0x6X, never 0). A
+/// payload that starts with a zero byte is read as "context id 0, then the packet", so a peer that adds it still works.
+fn packet_in(payload: &Bytes) -> Option<Bytes> {
+    let first = *payload.first()?;
+    match first >> 4 {
+        4 | 6 => Some(payload.clone()),
+        _ if first == 0 && payload.len() > 1 && matches!(payload[1] >> 4, 4 | 6) => Some(payload.slice(1..)),
+        _ => None,
+    }
 }
 
 /// Cuts the byte stream of the request body into capsules and hands out the IP packets in them.
@@ -69,11 +89,9 @@ impl CapsuleReader {
             if kind != CAPSULE_DATAGRAM {
                 continue; // address assignment, route advertisement, unknown: nothing to do with it
             }
-            let Some((context, n)) = get_varint(&payload) else { continue };
-            if context != 0 || payload.len() <= n {
-                continue;
+            if let Some(packet) = packet_in(&payload) {
+                return Ok(Some(packet));
             }
-            return Ok(Some(payload.slice(n..)));
         }
     }
 }
@@ -124,23 +142,15 @@ pub struct H2Link {
 }
 
 /// Sends the CONNECT-IP request and waits for its answer.
-pub async fn open(c: H2Conn, authority: &str, path: &str) -> Result<H2Link, String> {
+pub async fn open(c: H2Conn) -> Result<H2Link, String> {
     let H2Conn { requests, ping, task } = c;
     let mut requests = requests.ready().await.map_err(|e| format!("http/2: {e}"))?;
-    // The server's settings arrive right after the preface; give them a moment so an "extended CONNECT is off" shows
-    // up as that and not as a stream error.
-    for _ in 0..50 {
-        if requests.is_extended_connect_protocol_enabled() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let uri = format!("https://{authority}{path}");
     let request = http::Request::builder()
         .method(http::Method::CONNECT)
-        .uri(uri)
-        .header("capsule-protocol", "?1")
-        .extension(h2::ext::Protocol::from_static(CONNECT_IP_PROTOCOL))
+        .uri(CONNECT_URI)
+        .header("user-agent", "")
+        .header(PROTOCOL_HEADER, CONNECT_IP_PROTOCOL)
+        .header("pq-enabled", "false")
         .body(())
         .map_err(|e| format!("request: {e}"))?;
     let (response, send) = requests.send_request(request, false).map_err(|e| format!("request: {e}"))?;
@@ -238,13 +248,17 @@ mod tests {
 
     /// A local edge: accepts one CONNECT-IP request, answers `status` and (on 2xx) echoes every byte of the body back.
     async fn local_edge(io: tokio::io::DuplexStream, status: u16) {
-        let mut conn = h2::server::Builder::new().enable_connect_protocol().handshake::<_, Bytes>(io).await.unwrap();
+        // Like the real edge: it does NOT enable extended CONNECT, and it wants the plain request shape.
+        let mut conn = h2::server::Builder::new().handshake::<_, Bytes>(io).await.unwrap();
         let Some(Ok((req, mut respond))) = conn.accept().await else { return };
         assert_eq!(req.method(), http::Method::CONNECT);
-        assert_eq!(req.extensions().get::<h2::ext::Protocol>().map(|p| p.as_str()), Some(CONNECT_IP_PROTOCOL));
-        assert_eq!(req.headers().get("capsule-protocol").map(|v| v.as_bytes()), Some(&b"?1"[..]));
+        assert!(req.extensions().get::<h2::ext::Protocol>().is_none(), "no :protocol");
+        assert_eq!(req.headers().get(PROTOCOL_HEADER).map(|v| v.as_bytes()), Some(CONNECT_IP_PROTOCOL.as_bytes()));
+        assert_eq!(req.headers().get("pq-enabled").map(|v| v.as_bytes()), Some(&b"false"[..]));
+        assert_eq!(req.headers().get("user-agent").map(|v| v.as_bytes()), Some(&b""[..]));
+        assert!(req.headers().get("capsule-protocol").is_none());
         assert_eq!(req.uri().authority().map(|a| a.as_str()), Some("cloudflareaccess.com"));
-        assert_eq!(req.uri().path(), "/");
+        assert!(req.uri().scheme().is_none() && req.uri().path_and_query().is_none(), "no :scheme, no :path");
         let mut body = req.into_body();
         let response = http::Response::builder().status(status).body(()).unwrap();
         let mut send = respond.send_response(response, false).unwrap();
@@ -266,7 +280,7 @@ mod tests {
         let (client_io, server_io) = tokio::io::duplex(256 * 1024);
         tokio::spawn(local_edge(server_io, 200));
         let conn = handshake(client_io).await.unwrap();
-        let link = open(conn, "cloudflareaccess.com", "/").await.unwrap();
+        let link = open(conn).await.unwrap();
         let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(512);
         let (in_tx, mut in_rx) = mpsc::channel::<Vec<u8>>(512);
         tokio::spawn(pump_out(link.send, out_rx));
@@ -274,13 +288,13 @@ mod tests {
         // 300 packets of 1200 bytes are far more than the edge's first 64 KiB window
         for i in 0..300u16 {
             let mut pkt = vec![0x45u8; 1200];
-            pkt[..2].copy_from_slice(&i.to_be_bytes());
+            pkt[4..6].copy_from_slice(&i.to_be_bytes());
             out_tx.send(pkt).await.unwrap();
         }
         for i in 0..300u16 {
             let got = tokio::time::timeout(Duration::from_secs(10), in_rx.recv()).await.expect("in time").expect("a packet");
             assert_eq!(got.len(), 1200);
-            assert_eq!(&got[..2], &i.to_be_bytes(), "in order");
+            assert_eq!(&got[4..6], &i.to_be_bytes(), "in order");
         }
     }
 
@@ -289,13 +303,14 @@ mod tests {
         let (client_io, server_io) = tokio::io::duplex(64 * 1024);
         tokio::spawn(local_edge(server_io, 403));
         let conn = handshake(client_io).await.unwrap();
-        let err = open(conn, "cloudflareaccess.com", "/").await.err().expect("refused");
+        let err = open(conn).await.err().expect("refused");
         assert!(err.contains("HTTP 403"), "{err}");
     }
 
     #[test]
     fn a_packet_survives_encode_and_decode() {
-        let pkt: Vec<u8> = (0..1200u32).map(|i| (i % 251) as u8).collect();
+        let mut pkt: Vec<u8> = (0..1200u32).map(|i| (i % 251) as u8).collect();
+        pkt[0] = 0x45; // an IP packet always starts with its version
         let mut out = BytesMut::new();
         datagram_capsule(&pkt, &mut out);
         let mut r = CapsuleReader::default();
@@ -321,14 +336,23 @@ mod tests {
     }
 
     #[test]
-    fn other_capsules_and_other_contexts_are_skipped() {
+    fn the_capsule_carries_the_bare_packet() {
+        let mut out = BytesMut::new();
+        datagram_capsule(&[0x45, 1, 2], &mut out);
+        assert_eq!(&out[..], &[0u8, 3, 0x45, 1, 2][..], "type 0, length 3, the packet: no context id");
+    }
+
+    #[test]
+    fn other_capsules_and_junk_are_skipped_and_a_context_prefix_is_tolerated() {
         let mut bytes = capsule(1, &[0xAA; 20]); // address assignment
-        bytes.extend(capsule(CAPSULE_DATAGRAM, &[7, 0x45, 0x00])); // context 7: not an IP packet
-        bytes.extend(capsule(CAPSULE_DATAGRAM, &[0])); // no packet inside
-        bytes.extend(capsule(CAPSULE_DATAGRAM, &[0, 0x45, 0x01]));
+        bytes.extend(capsule(CAPSULE_DATAGRAM, &[7, 0x45, 0x00])); // not an IP packet
+        bytes.extend(capsule(CAPSULE_DATAGRAM, &[0])); // nothing inside
+        bytes.extend(capsule(CAPSULE_DATAGRAM, &[0, 0x45, 0x01])); // context id 0, then a packet
+        bytes.extend(capsule(CAPSULE_DATAGRAM, &[0x60, 0x02])); // a bare IPv6 packet
         let mut r = CapsuleReader::default();
         r.push(&bytes);
         assert_eq!(r.next_packet().unwrap().as_deref(), Some(&[0x45u8, 0x01][..]));
+        assert_eq!(r.next_packet().unwrap().as_deref(), Some(&[0x60u8, 0x02][..]));
         assert_eq!(r.next_packet().unwrap(), None);
     }
 
@@ -347,12 +371,11 @@ mod tests {
         let mut v = Vec::new();
         put_varint(&mut v, CAPSULE_DATAGRAM);
         put_varint(&mut v, 300); // two-byte length
-        v.push(0);
-        v.extend(std::iter::repeat(0x45).take(299));
+        v.extend(std::iter::repeat(0x45).take(300));
         let mut r = CapsuleReader::default();
         r.push(&v[..5]);
         assert_eq!(r.next_packet().unwrap(), None);
         r.push(&v[5..]);
-        assert_eq!(r.next_packet().unwrap().map(|p| p.len()), Some(299));
+        assert_eq!(r.next_packet().unwrap().map(|p| p.len()), Some(300));
     }
 }

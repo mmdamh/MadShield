@@ -4,6 +4,7 @@
 use serde::Deserialize;
 
 use crate::error::{AetherError, Result};
+use crate::pick::Family;
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct Config {
@@ -12,8 +13,16 @@ pub struct Config {
     pub private_key: String,
     #[serde(default)]
     pub peer_public_key: Option<String>,
-    /// IP:port candidates, tried in this order (the last one that worked is tried first on a reconnect).
+    /// IP:port candidates the account lists (the last one that worked is tried first on a reconnect). May be empty in
+    /// automatic mode, where the edge's own ranges are used.
+    #[serde(default)]
     pub endpoints: Vec<String>,
+    /// "auto" (default: the listed addresses plus the edge's own ranges) or "custom" (only the listed addresses).
+    #[serde(default)]
+    pub endpoint_mode: Option<String>,
+    /// "auto" (default), "v4" or "v6": which address families are used.
+    #[serde(default)]
+    pub family: Option<String>,
     #[serde(default)]
     pub sni: Option<String>,
     #[serde(default)]
@@ -94,7 +103,7 @@ impl Config {
         if c.socks.parse::<std::net::SocketAddr>().is_err() {
             return Err(AetherError::other("settings: socks must be ip:port"));
         }
-        if c.endpoints.is_empty() {
+        if c.endpoints.is_empty() && !c.auto_endpoints() {
             return Err(AetherError::other("settings: no endpoint"));
         }
         for e in &c.endpoints {
@@ -117,6 +126,17 @@ impl Config {
             Some(one) => vec![one.to_string()],
             None => AUTO_SNIS.iter().map(|s| s.to_string()).collect(),
         }
+    }
+    /// Automatic unless the account says "custom".
+    pub fn auto_endpoints(&self) -> bool {
+        !matches!(self.endpoint_mode.as_deref().map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("custom"))
+    }
+    pub fn family(&self) -> Family {
+        Family::parse(self.family.as_deref())
+    }
+    /// The listed addresses, parsed (they were checked in `parse`).
+    pub fn listed(&self) -> Vec<std::net::SocketAddr> {
+        self.endpoints.iter().filter_map(|e| e.trim().parse().ok()).collect()
     }
     pub fn transport(&self) -> Transport {
         Transport::parse(self.transport.as_deref())
@@ -174,11 +194,24 @@ mod tests {
     }
 
     #[test]
+    fn endpoint_mode_and_family_default_to_automatic() {
+        let c = Config::parse(&ok("")).unwrap();
+        assert!(c.auto_endpoints());
+        assert_eq!(c.family(), Family::Auto);
+        let c = Config::parse(&ok(r#","endpoint_mode":" Custom ","family":"v6""#)).unwrap();
+        assert!(!c.auto_endpoints());
+        assert_eq!(c.family(), Family::V6);
+        assert_eq!(c.listed().len(), 1);
+    }
+
+    #[test]
     fn bad_settings_are_refused() {
         assert!(Config::parse("{").is_err());
         assert!(Config::parse(&ok("").replace("127.0.0.1:1823", "localhost")).is_err());
         assert!(Config::parse(&ok("").replace("162.159.198.1:443", "example.com:443")).is_err());
-        assert!(Config::parse(&ok("").replace(r#""endpoints":["162.159.198.1:443"]"#, r#""endpoints":[]"#)).is_err());
+        let empty = ok("").replace(r#""endpoints":["162.159.198.1:443"]"#, r#""endpoints":[]"#);
+        assert!(Config::parse(&empty).is_ok(), "automatic mode needs no list");
+        assert!(Config::parse(&empty.replace("}", r#","endpoint_mode":"custom"}"#)).is_err(), "custom mode does");
         assert!(Config::parse(&ok(r#","addr4":"nope""#)).is_err());
         assert!(Config::parse(&ok("").replace(r#""private_key":"k""#, r#""private_key":" ""#)).is_err());
     }

@@ -964,7 +964,13 @@
     <string name="m2_edit_title">Edit account</string>
     <string name="m2_name">Name</string>
     <string name="m2_endpoints">Edge addresses (one per line)</string>
-    <string name="m2_endpoints_help">ip:port. They are tried in this order, then the built-in ones; the last one that worked goes first.</string>
+    <string name="m2_endpoints_help">ip:port, for example 162.159.198.2:443. The last one that worked goes first.</string>
+    <string name="m2_ep_mode">Edge addresses</string>
+    <string name="m2_ep_auto">Automatic</string>
+    <string name="m2_ep_custom">My list</string>
+    <string name="m2_ep_auto_help">Tries many edge addresses at once, over HTTP/3 and HTTP/2, IPv4 and IPv6, and keeps the first that works. Needs no list.</string>
+    <string name="m2_ep_custom_help">Only the addresses below are used. Pick this when a specific address is the one that works on your network.</string>
+    <string name="m2_endpoints_extra">Extra addresses (optional, one per line)</string>
     <string name="m2_endpoints_bad">Not understood: %1$s</string>
     <string name="m2_sni">Server name (SNI)</string>
     <string name="m2_mtu">MTU (empty = automatic)</string>
@@ -1018,7 +1024,7 @@
     <string name="m2_ip">Edge address family</string>
     <string name="m2_ip_auto">Auto</string>
     <string name="m2_transport">Connection type</string>
-    <string name="m2_transport_auto_help">Tries HTTP/3 (UDP) first and switches to HTTP/2 (TCP) when UDP gets no answer.</string>
+    <string name="m2_transport_auto_help">Asks over HTTP/3 (UDP) at once and over HTTP/2 (TCP) a moment later, and keeps whichever connects first.</string>
     <string name="m2_transport_h3_help">HTTP/3 only (UDP, QUIC). Fastest on a good network; does nothing where UDP is blocked.</string>
     <string name="m2_transport_h2_help">HTTP/2 only (TCP). Works where UDP is blocked; slower on lossy links because one lost packet holds up everything behind it.</string>
     <string name="m2_sni_pick">Server name in the handshake</string>
