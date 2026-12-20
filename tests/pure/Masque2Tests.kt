@@ -68,6 +68,20 @@ fun masque2Tests() {
     check("masque2: a PEM key survives the one-line form", Masque2.settingsJson(acc.copy(privateKey = "-----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\n"), "127.0.0.1:1", 20, 1280, true, emptyList())
         .let { !it.contains('\n') && MiniJson.parseObject(it)!!["private_key"] == "-----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----" })
     check("masque2: the summary never shows the key", !Masque2.summary(acc).contains(key.take(12)) && Masque2.summary(acc) == "IPv4 + IPv6 · 3 endpoints")
+    // update69: HTTP/2 or HTTP/3, the HTTP/3 sender, and the handshake name
+    val tr = MiniJson.parseObject(line)!!
+    check("masque2: transport and congestion default to auto and cubic and always reach the engine", tr["transport"] == "auto" && tr["congestion"] == "cubic")
+    val h2 = MiniJson.parseObject(Masque2.settingsJson(acc.copy(transport = "h2", congestion = "bbr"), "127.0.0.1:1", 20, 1280, true, emptyList()))!!
+    check("masque2: the chosen transport and sender are passed on", h2["transport"] == "h2" && h2["congestion"] == "bbr")
+    check("masque2: unknown transport and sender values fall back", Masque2.cleanTransport("quic") == "auto" && Masque2.cleanTransport(" H3 ") == "h3" &&
+        Masque2.cleanCongestion("x") == "cubic" && Masque2.cleanCongestion("Reno") == "reno" && Masque2.cleanTransport(null) == "auto")
+    check("masque2: the summary names a forced transport only", Masque2.summary(acc.copy(transport = "h2")).endsWith("HTTP/2") &&
+        Masque2.summary(acc.copy(transport = "h3")).endsWith("HTTP/3") && !Masque2.summary(acc).contains("HTTP"))
+    val chosen = Masque2Book(listOf(acc.copy(id = "tr001", transport = "h2", congestion = "reno", sni = "yahoo.com")), "tr001")
+    check("masque2: transport, sender and name survive storage", Masque2.decode(Masque2.encode(chosen)) == chosen)
+    check("masque2: an old stored account reads as auto and cubic",
+        Masque2.decode("""{"items":[{"id":"old01","name":"o","key":"$key"}]}""").items.single().let { it.transport == "auto" && it.congestion == "cubic" })
+    check("masque2: the one-tap names are real server names", Masque2.SNI_PRESETS.all { it.contains('.') && it == it.lowercase() && !it.contains(' ') })
 
     // list
     val a1 = (Masque2.add(Masque2Book(), acc, ) as Masque2Add.Added)

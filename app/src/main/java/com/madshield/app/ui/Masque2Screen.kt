@@ -265,6 +265,8 @@ private fun EditAccountSheet(
     var peer by remember { mutableStateOf(account.peerPublicKey) }
     var newKey by remember { mutableStateOf("") }
     var ipMode by remember { mutableStateOf(Masque2.cleanIpMode(account.ipMode)) }
+    var transport by remember { mutableStateOf(Masque2.cleanTransport(account.transport)) }
+    var congestion by remember { mutableStateOf(Masque2.cleanCongestion(account.congestion)) }
     var askDelete by remember { mutableStateOf(false) }
 
     val (goodEndpoints, badEndpoints) = remember(endpoints) { Masque2.parseEndpoints(endpoints) }
@@ -302,9 +304,50 @@ private fun EditAccountSheet(
                     MadNotice(stringResource(R.string.m2_ip_v6_help), modifier = Modifier.padding(top = 8.dp), tone = MadTone.Info)
                 }
             }
+            MadPad {
+                MadSegments(
+                    options = listOf(
+                        MadSeg(Masque2.TR_AUTO, stringResource(R.string.m2_ip_auto)),
+                        MadSeg(Masque2.TR_H3, "HTTP/3"),
+                        MadSeg(Masque2.TR_H2, "HTTP/2")
+                    ),
+                    selected = transport, onSelect = { transport = it }, label = stringResource(R.string.m2_transport)
+                )
+                MadNotice(
+                    stringResource(
+                        when (transport) {
+                            Masque2.TR_H3 -> R.string.m2_transport_h3_help
+                            Masque2.TR_H2 -> R.string.m2_transport_h2_help
+                            else -> R.string.m2_transport_auto_help
+                        }
+                    ),
+                    modifier = Modifier.padding(top = 8.dp), tone = MadTone.Info
+                )
+            }
             MadFold(stringResource(R.string.m2_advanced), icon = Icons.Rounded.Tune) {
                 MadPad {
-                    MadTextField(sni, { sni = it.trim() }, label = stringResource(R.string.m2_sni), mono = true, ltrText = true)
+                    MadSegments(
+                        options = listOf(MadSeg("", stringResource(R.string.m2_ip_auto))) + Masque2.SNI_PRESETS.map { MadSeg(it, it.removePrefix("www.")) },
+                        selected = if (sni.isBlank() || sni in Masque2.SNI_PRESETS) sni else "custom",
+                        onSelect = { sni = it }, label = stringResource(R.string.m2_sni_pick)
+                    )
+                }
+                MadPad {
+                    MadTextField(
+                        sni, { sni = it.trim() }, label = stringResource(R.string.m2_sni), mono = true, ltrText = true,
+                        supporting = stringResource(R.string.m2_sni_help)
+                    )
+                }
+                if (transport != Masque2.TR_H2) {
+                    MadPad {
+                        MadSegments(
+                            options = listOf(MadSeg(Masque2.CC_CUBIC, "Cubic"), MadSeg(Masque2.CC_RENO, "Reno"), MadSeg(Masque2.CC_BBR, "BBR")),
+                            selected = congestion, onSelect = { congestion = it }, label = stringResource(R.string.m2_cc)
+                        )
+                        if (congestion == Masque2.CC_BBR) {
+                            MadNotice(stringResource(R.string.m2_cc_bbr_help), modifier = Modifier.padding(top = 8.dp), tone = MadTone.Info)
+                        }
+                    }
                 }
                 MadPad {
                     MadTextField(
@@ -342,6 +385,8 @@ private fun EditAccountSheet(
                                     addr6 = addr6.trim(),
                                     peerPublicKey = peer.trim(),
                                     ipMode = ipMode,
+                                    transport = transport,
+                                    congestion = congestion,
                                     privateKey = if (newKey.isBlank()) account.privateKey else newKey.trim()
                                 )
                             )

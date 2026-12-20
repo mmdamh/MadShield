@@ -23,7 +23,11 @@ data class Masque2Account(
     /** Tunnel MTU, 1280..1400; 0 = the engine's default (1280). */
     val mtu: Int = 0,
     /** Which address family the edge is dialled on: [Masque2.IP_AUTO] (both), [Masque2.IP_V4] or [Masque2.IP_V6]. */
-    val ipMode: String = Masque2.IP_AUTO
+    val ipMode: String = Masque2.IP_AUTO,
+    /** How the edge is reached: [Masque2.TR_AUTO] (HTTP/3, then HTTP/2 when UDP gets no answer), [Masque2.TR_H3] or [Masque2.TR_H2]. */
+    val transport: String = Masque2.TR_AUTO,
+    /** HTTP/3 sender: [Masque2.CC_CUBIC] (default), [Masque2.CC_RENO] or [Masque2.CC_BBR]. Ignored over HTTP/2. */
+    val congestion: String = Masque2.CC_CUBIC
 )
 
 data class Masque2Book(val items: List<Masque2Account> = emptyList(), val activeId: String? = null) {
@@ -57,6 +61,21 @@ object Masque2 {
     const val IP_V6 = "v6"
     val IP_MODES = listOf(IP_AUTO, IP_V4, IP_V6)
     fun cleanIpMode(s: String?): String = s?.trim()?.lowercase()?.takeIf { it in IP_MODES } ?: IP_AUTO
+
+    const val TR_AUTO = "auto"
+    const val TR_H3 = "h3"
+    const val TR_H2 = "h2"
+    val TRANSPORTS = listOf(TR_AUTO, TR_H3, TR_H2)
+    fun cleanTransport(s: String?): String = s?.trim()?.lowercase()?.takeIf { it in TRANSPORTS } ?: TR_AUTO
+
+    const val CC_CUBIC = "cubic"
+    const val CC_RENO = "reno"
+    const val CC_BBR = "bbr"
+    val CONGESTION = listOf(CC_CUBIC, CC_RENO, CC_BBR)
+    fun cleanCongestion(s: String?): String = s?.trim()?.lowercase()?.takeIf { it in CONGESTION } ?: CC_CUBIC
+
+    /** Names the engine can present in the handshake besides its built-in rotation (shown as one-tap choices). */
+    val SNI_PRESETS = listOf("yahoo.com", "www.cloudflare.com")
 
     // The address blocks of Cloudflare's WireGuard gateways. They answer on UDP 443 too, but they are not MASQUE gateways: an
     // account's "assigned endpoint" often points there, and trying it first costs a failed handshake on every connect.
@@ -224,7 +243,9 @@ object Masque2 {
             "addr6" to a.addr6,
             "mtu" to mtu.coerceIn(MIN_MTU, MAX_MTU),
             "keepalive_secs" to keepaliveSecs.coerceIn(5, 120),
-            "udp" to udp
+            "udp" to udp,
+            "transport" to cleanTransport(a.transport),
+            "congestion" to cleanCongestion(a.congestion)
         )
         if (a.peerPublicKey.isNotBlank()) m["peer_public_key"] = a.peerPublicKey.trim()
         if (a.sni.isNotBlank()) m["sni"] = a.sni.trim()
@@ -239,7 +260,8 @@ object Masque2 {
         val fam = listOfNotNull("IPv4".takeIf { a.addr4.isNotEmpty() }, "IPv6".takeIf { a.addr6.isNotEmpty() }).joinToString(" + ")
         val n = endpointsFor(a).size
         val only = when (cleanIpMode(a.ipMode)) { IP_V4 -> "IPv4 edge"; IP_V6 -> "IPv6 edge"; else -> null }
-        return listOfNotNull(fam.ifEmpty { null }, "$n endpoints", only).joinToString(" · ")
+        val via = when (cleanTransport(a.transport)) { TR_H3 -> "HTTP/3"; TR_H2 -> "HTTP/2"; else -> null }
+        return listOfNotNull(fam.ifEmpty { null }, "$n endpoints", only, via).joinToString(" · ")
     }
 
     // ------------------------------------------------------------------------------------------------ list
@@ -294,7 +316,8 @@ object Masque2 {
             "items" to book.items.map {
                 linkedMapOf<String, Any?>(
                     "id" to it.id, "name" to it.name, "key" to it.privateKey, "peer" to it.peerPublicKey, "a4" to it.addr4, "a6" to it.addr6,
-                    "eps" to it.endpoints, "sni" to it.sni, "mtu" to it.mtu, "ip" to cleanIpMode(it.ipMode)
+                    "eps" to it.endpoints, "sni" to it.sni, "mtu" to it.mtu, "ip" to cleanIpMode(it.ipMode),
+                    "tr" to cleanTransport(it.transport), "cc" to cleanCongestion(it.congestion)
                 )
             }
         )
@@ -315,7 +338,7 @@ object Masque2 {
                 s("a4").takeIf { isIpv4(it) }.orEmpty(), s("a6").takeIf { isIpv6(it) }.orEmpty(),
                 (m["eps"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.let(::normalizeEndpoint) }.filterNot(::isWireGuardEdge).distinct().take(16),
                 s("sni"), ((m["mtu"] as? Number)?.toInt() ?: 0).let { if (it == 0) 0 else it.coerceIn(MIN_MTU, MAX_MTU) },
-                cleanIpMode(s("ip"))
+                cleanIpMode(s("ip")), cleanTransport(s("tr")), cleanCongestion(s("cc"))
             )
         }.distinctBy { it.id }.take(MAX_ACCOUNTS)
         return Masque2Book(items, (root["active"] as? String)?.takeIf { a -> items.any { it.id == a } } ?: items.firstOrNull()?.id)

@@ -8,6 +8,7 @@
 mod config;
 mod dns;
 mod error;
+mod h2;
 mod h3;
 mod ident;
 mod netstack;
@@ -79,7 +80,6 @@ async fn async_main() {
     let pkcs8 = ident::private_key_pkcs8(&cfg.private_key).unwrap_or_else(|e| fail(&e.to_string()));
     let pins = ident::pins_for(cfg.peer_public_key.as_deref()).unwrap_or_else(|e| fail(&e.to_string()));
     let tls = ident::client_tls(&pkcs8, pins).unwrap_or_else(|e| fail(&e.to_string()));
-    let client = tunnel::client_config(&cfg, tls).unwrap_or_else(|e| fail(&e));
     let endpoints: Vec<SocketAddr> = cfg.endpoints.iter().filter_map(|e| e.trim().parse().ok()).collect();
     let listen: SocketAddr = cfg.socks.parse().unwrap_or_else(|_| fail("socks address"));
     let shared_dns = dns_servers(&cfg);
@@ -87,7 +87,7 @@ async fn async_main() {
 
     let (stack_tx, stack_rx) = watch::channel(None);
     let (ctl_tx, ctl_rx) = mpsc::channel(8);
-    let params = tunnel::Params { cfg, client, dns: shared_dns.clone() };
+    let params = tunnel::Params::new(cfg, tls, shared_dns.clone()).unwrap_or_else(|e| fail(&e));
     tokio::spawn(tunnel::run(params, endpoints, stack_tx, ctl_rx));
 
     // commands from the app; the end of stdin is the end of the engine

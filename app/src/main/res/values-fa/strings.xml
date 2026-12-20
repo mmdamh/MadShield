@@ -1015,5 +1015,13 @@
     <string name="tile_setup_reconnect">برای اعمال دوباره وصل شوید</string>
     <string name="m2_ip">نوع آدرس لبه</string>
     <string name="m2_ip_auto">خودکار</string>
+    <string name="m2_transport">نوع اتصال</string>
+    <string name="m2_transport_auto_help">اول HTTP/3 (روی UDP) را امتحان می‌کند و اگر UDP جواب نداد به HTTP/2 (روی TCP) می‌رود.</string>
+    <string name="m2_transport_h3_help">فقط HTTP/3 (UDP و QUIC). روی شبکهٔ خوب سریع‌تر است و جایی که UDP بسته است کار نمی‌کند.</string>
+    <string name="m2_transport_h2_help">فقط HTTP/2 (روی TCP). جایی که UDP بسته است کار می‌کند؛ روی شبکهٔ پرتلفات کندتر است، چون یک بستهٔ گم‌شده بقیه را نگه می‌دارد.</string>
+    <string name="m2_sni_pick">نام سرور در دست‌دادن</string>
+    <string name="m2_sni_help">در حالت خودکار چند نام پشت‌سرهم امتحان می‌شود. اگر شبکه‌تان یکی را می‌بندد، نام دیگری انتخاب کنید.</string>
+    <string name="m2_cc">کنترل ازدحام (HTTP/3)</string>
+    <string name="m2_cc_bbr_help">BBR اینجا آزمایشی است و روی گوشی اندازه‌گیری نشده. Cubic پیش‌فرض می‌ماند.</string>
     <string name="m2_ip_v6_help">IPv6 به شبکه‌ای نیاز دارد که IPv6 داشته باشد. یک آدرس IPv6 لبه بالا اضافه کنید، وگرنه آدرس داخلی استفاده می‌شود.</string>
 </resources>

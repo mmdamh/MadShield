@@ -163,7 +163,7 @@ pub fn response_status(block: &[u8]) -> Option<u16> {
 pub struct ConnectIp {
     pub quarter_stream: u64,
     /// Kept alive: dropping a critical stream makes the server close the connection.
-    _keep: Vec<SendStream>,
+    pub keep: Vec<SendStream>,
     pub request_recv: RecvStream,
     pub request_send: SendStream,
 }
@@ -256,7 +256,7 @@ pub async fn open_connect_ip(conn: &Connection, authority: &str, path: &str) -> 
     }
     Ok(ConnectIp {
         quarter_stream: u64::from(send.id().index()),
-        _keep: keep,
+        keep,
         request_recv: recv,
         request_send: send,
     })

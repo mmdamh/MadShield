@@ -36,13 +36,54 @@ pub struct Config {
     /// A small file where the engine remembers the endpoint that worked last, so the next start tries it first.
     #[serde(default)]
     pub cache_file: Option<String>,
+    /// "auto" (HTTP/3 first, HTTP/2 when that gets no answer), "h3" or "h2".
+    #[serde(default)]
+    pub transport: Option<String>,
+    /// HTTP/3 sender: "cubic" (default), "reno" or "bbr".
+    #[serde(default)]
+    pub congestion: Option<String>,
 }
+
+/// How the tunnel reaches the edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Auto,
+    H3,
+    H2,
+}
+
+impl Transport {
+    pub fn parse(s: Option<&str>) -> Transport {
+        match s.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("h3") => Transport::H3,
+            Some("h2") => Transport::H2,
+            _ => Transport::Auto,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Transport::Auto => "auto",
+            Transport::H3 => "h3",
+            Transport::H2 => "h2",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Congestion {
+    Cubic,
+    Reno,
+    Bbr,
+}
+
+/// Names the edge is addressed by when the account sets none. They are tried one after the other (the edge answers to
+/// any of them), so a network that drops one of them does not stop the tunnel.
+pub const AUTO_SNIS: [&str; 3] = ["www.cloudflare.com", "yahoo.com", "consumer-masque.cloudflareclient.com"];
 
 fn yes() -> bool {
     true
 }
 
-pub const DEFAULT_SNI: &str = "www.cloudflare.com";
 pub const DEFAULT_AUTHORITY: &str = "cloudflareaccess.com";
 pub const DEFAULT_PATH: &str = "/";
 
@@ -70,8 +111,22 @@ impl Config {
         Ok(c)
     }
 
-    pub fn sni(&self) -> &str {
-        self.sni.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(DEFAULT_SNI)
+    /// The names to try, in order: the one the account sets, or the built-in list.
+    pub fn snis(&self) -> Vec<String> {
+        match self.sni.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(one) => vec![one.to_string()],
+            None => AUTO_SNIS.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+    pub fn transport(&self) -> Transport {
+        Transport::parse(self.transport.as_deref())
+    }
+    pub fn congestion(&self) -> Congestion {
+        match self.congestion.as_deref().map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("reno") => Congestion::Reno,
+            Some("bbr") => Congestion::Bbr,
+            _ => Congestion::Cubic,
+        }
     }
     pub fn authority(&self) -> &str {
         self.authority.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(DEFAULT_AUTHORITY)
@@ -99,11 +154,23 @@ mod tests {
     #[test]
     fn defaults_apply_and_values_are_clamped() {
         let c = Config::parse(&ok("")).unwrap();
-        assert_eq!((c.sni(), c.authority(), c.path(), c.mtu(), c.keepalive_secs()), (DEFAULT_SNI, DEFAULT_AUTHORITY, "/", 1280, 20));
+        assert_eq!((c.authority(), c.path(), c.mtu(), c.keepalive_secs()), (DEFAULT_AUTHORITY, "/", 1280, 20));
         assert!(c.udp);
         let c = Config::parse(&ok(r#","mtu":9000,"keepalive_secs":1,"sni":" x.example ""#)).unwrap();
-        assert_eq!((c.mtu(), c.keepalive_secs(), c.sni()), (1400, 5, "x.example"));
+        assert_eq!((c.mtu(), c.keepalive_secs(), c.snis()), (1400, 5, vec!["x.example".to_string()]));
         assert_eq!(Config::parse(&ok(r#","mtu":100,"keepalive_secs":999"#)).unwrap().keepalive_secs(), 120);
+    }
+
+    #[test]
+    fn transport_congestion_and_names_have_safe_defaults() {
+        let c = Config::parse(&ok("")).unwrap();
+        assert_eq!((c.transport(), c.congestion()), (Transport::Auto, Congestion::Cubic));
+        assert_eq!(c.snis().len(), AUTO_SNIS.len(), "no name set: the whole list");
+        let c = Config::parse(&ok(r#","transport":"H2","congestion":"bbr","sni":"a.example""#)).unwrap();
+        assert_eq!((c.transport(), c.congestion(), c.snis()), (Transport::H2, Congestion::Bbr, vec!["a.example".to_string()]));
+        let c = Config::parse(&ok(r#","transport":"quic","congestion":"x""#)).unwrap();
+        assert_eq!((c.transport(), c.congestion()), (Transport::Auto, Congestion::Cubic), "unknown values fall back");
+        assert_eq!(Transport::parse(Some(" h3 ")), Transport::H3);
     }
 
     #[test]
