@@ -1309,6 +1309,9 @@ fun routeFrontTests() {
             check("wg config: wgMtu replaces the link's MTU, 0 keeps it, out-of-range values are clamped",
                 mtuOf(SingBoxConfig.build(wg1, 1823, 1824)) == "1200" && mtuOf(SingBoxConfig.build(wg1, 1823, 1824, wgMtu = 1420)) == "1420" &&
                 mtuOf(SingBoxConfig.build(wg1, 1823, 1824, wgMtu = 9000)) == "1420" && mtuOf(SingBoxConfig.build(wg1, 1823, 1824, wgMtu = 500)) == "1000")
+    check("update71: the log names the MTU that is really used, not the link's own capped one",
+        SingBoxConfig.label(wg1, 0) == wg1.summary && SingBoxConfig.label(wg1, 1420).contains("MTU 1420") && !SingBoxConfig.label(wg1, 1420).contains("MTU 1200") &&
+            SingBoxConfig.label(wg1, 500).contains("MTU 1000"))
         }
         check("non-wg config: no workers key", !SingBoxConfig.build(v1, 1823, 1824).contains("\"workers\""))
         check("goEnv: wireguard gets GOGC=200 and the roomier limit",

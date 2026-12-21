@@ -978,6 +978,8 @@
     <string name="m2_addr6">Tunnel IPv6</string>
     <string name="m2_peer">Edge public key</string>
     <string name="m2_key_new">Replace the key (leave empty to keep it)</string>
+    <string name="m2_peer_help">Optional: leave it empty. The app already trusts the edge\'s known keys. Filling this REPLACES them with this one key, so a wrong value stops every connection. Paste a key only if the log says the edge\'s key is not trusted for a real MASQUE address.</string>
+    <string name="m2_key_help">The key is kept encrypted and never shown again. Leave empty to keep the current one.</string>
     <string name="m2_key_bad">That does not look like a key.</string>
     <string name="m2_delete">Delete this account</string>
     <string name="m2_delete_ask">Delete %1$s? Its key is erased from this phone.</string>

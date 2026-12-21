@@ -376,13 +376,13 @@ private fun EditAccountSheet(
                 MadPad {
                     MadTextField(
                         peer, { peer = it }, label = stringResource(R.string.m2_peer), singleLine = false, minLines = 2, maxLines = 5,
-                        mono = true, ltrText = true
+                        supporting = stringResource(R.string.m2_peer_help), mono = true, ltrText = true
                     )
                 }
                 MadPad {
                     MadTextField(
                         newKey, { newKey = it }, label = stringResource(R.string.m2_key_new), singleLine = false, minLines = 2, maxLines = 5,
-                        error = keyBad, supporting = if (keyBad) stringResource(R.string.m2_key_bad) else null, mono = true, ltrText = true
+                        error = keyBad, supporting = stringResource(if (keyBad) R.string.m2_key_bad else R.string.m2_key_help), mono = true, ltrText = true
                     )
                 }
             }

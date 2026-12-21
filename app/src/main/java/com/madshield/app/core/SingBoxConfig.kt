@@ -35,6 +35,15 @@ object SingBoxConfig {
 
     fun isWireGuard(link: LinkParse.Ok): Boolean = link.outbound["type"] == "wireguard"
 
+    /**
+     * The link's label for the log, with the MTU that is really used. The label made when the link was read shows the
+     * link's own, capped value; the MTU set in the settings replaces it in [build], so the log must say that one.
+     */
+    fun label(link: LinkParse.Ok, wgMtu: Int): String =
+        if (isWireGuard(link) && wgMtu > 0) {
+            link.summary.replace(Regex("MTU \\d+"), "MTU ${wgMtu.coerceIn(CoreChoices.WG_MTU_MIN, CoreChoices.WG_MTU_MAX)}")
+        } else link.summary
+
     /** update56: a WireGuard link whose tunnel has an IPv6 address, so sites can be reached over IPv6 through it. */
     fun carriesIpv6(link: LinkParse.Ok): Boolean =
         isWireGuard(link) && (link.outbound["address"] as? List<*>).orEmpty().any { it.toString().contains(':') }

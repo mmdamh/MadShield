@@ -693,7 +693,7 @@ class EngineProcessManager(private val context: Context) {
             // same caps as Psiphon (a burst must not spread over every big core); WireGuard also gets GOGC / a higher limit (update58)
             putAll(Chain.goEnv(SingBoxConfig.isWireGuard(link)))
         }
-        RingLogBuffer.append("[singbox] starting ${link.summary} through the core on 127.0.0.1:$corePort, listening on $listenPort")
+        RingLogBuffer.append("[singbox] starting ${SingBoxConfig.label(link, chainWgMtu)} through the core on 127.0.0.1:$corePort, listening on $listenPort")
         synchronized(singboxTail) { singboxTail.clear() }
         singboxExit = null
         e2eFailures = 0; e2eOk = true; nextE2eAt = 0L
