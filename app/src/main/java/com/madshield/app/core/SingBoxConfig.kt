@@ -1,7 +1,7 @@
 package com.madshield.app.core
 
 /**
- * The sing-box configuration for the "custom link" chain. Written against sing-box v1.15.0-beta.1
+ * The sing-box configuration for the "custom link" chain. Written against sing-box v1.15.0-beta.4
  * (native/singbox.pin): option names checked in that source's option/ directory (the .go files), and the golden files in
  * tests/pure/golden/ are validated by the real `sing-box check` in CI.
  *

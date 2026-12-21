@@ -37,8 +37,8 @@ exported symbols of both libraries with `llvm-nm`.
 
 | Binary | Pin file | Version | Used for |
 |---|---|---|---|
-| `libsingbox.so` | `native/singbox.pin` | v1.15.0-beta.1 (`f2f39e66...`, update63) | the custom-link chain (protocol converter on top of the core's SOCKS port) |
-| `libsingtun.so` | `native/singbox-tun.pin` | v1.15.0-beta.1 (`f2f39e66...`, update63) | EXPERIMENTAL "sing-box TUN" tunnel engine (Settings > Tunnel engine); never used unless chosen |
+| `libsingbox.so` | `native/singbox.pin` | v1.15.0-beta.4 (`cabe4b23...`, update72) | the custom-link chain (protocol converter on top of the core's SOCKS port) |
+| `libsingtun.so` | `native/singbox-tun.pin` | v1.15.0-beta.4 (`cabe4b23...`, update72) | EXPERIMENTAL "sing-box TUN" tunnel engine (Settings > Tunnel engine); never used unless chosen |
 
 `libsingtun.so` exists because sing-box 1.15 ships sing-tun's own TCP/IP stack (the `stack` option is deprecated and
 removed in 1.17.0, so no `stack` key is ever written). 1.15.0 is still an alpha. Since update56 (owner's request: the latest sing-box) the chain uses the same commit; the two
@@ -102,7 +102,7 @@ re-read aether-core's `cli.rs` (flag names), `routing.rs` (rule file format) and
 * sing-box is only a protocol converter here: one SOCKS inbound, one outbound for your server that is dialled
   *through* the Aether core's SOCKS (`detour`), no TUN, no rules, and no DNS except for WireGuard (update55), which must
   resolve names itself and does so inside its own tunnel.
-* `native/singbox.pin` is the exact commit (v1.15.0-beta.1). Build: static ELF, `CGO_ENABLED=0`, tags
+* `native/singbox.pin` is the exact commit (v1.15.0-beta.4). Build: static ELF, `CGO_ENABLED=0`, tags
   `with_utls,with_wireguard,badlinkname,tfogo_checklinkname0` (WireGuard runs on sing-tun's own stack in 1.15, so no
   `with_gvisor`), the linker flags from sing-box's own `release/LDFLAGS`. Needs Go 1.26.11 (its `go.mod`); CI uses the
   latest Go 1.27, the minor upstream releases it with.
