@@ -1025,6 +1025,11 @@
     <string name="tile_setup_reconnect">Reconnect to apply</string>
     <string name="m2_ip">Edge address family</string>
     <string name="m2_ip_auto">Auto</string>
+    <string name="m2_core">Tunnel program</string>
+    <string name="m2_core_own">MadShield</string>
+    <string name="m2_core_own_help">This app\'s own program: it tries several addresses and both connection types at the same time.</string>
+    <string name="m2_core_singbox_help">Experimental, not yet tried on a real network. One address and one connection type per try: if it does not connect, press connect again and it takes the next one. It is here to compare speed and battery use with the app\'s own program.</string>
+    <string name="m2_transport_turns_help">With sing-box the two are tried in turns, one per connection attempt, not at the same time.</string>
     <string name="m2_transport">Connection type</string>
     <string name="m2_transport_auto_help">Asks over HTTP/3 (UDP) at once and over HTTP/2 (TCP) a moment later, and keeps whichever connects first.</string>
     <string name="m2_transport_h3_help">HTTP/3 only (UDP, QUIC). Fastest on a good network; does nothing where UDP is blocked.</string>

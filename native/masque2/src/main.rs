@@ -3,7 +3,8 @@
 //! CONNECT-IP tunnel.
 //!
 //! Settings arrive as one JSON line on stdin; later lines are commands ("rebind", "quit"). The process ends when
-//! stdin does. `--import-aether <file>` prints the pieces of an existing identity file as JSON and exits.
+//! stdin does. `--import-aether <file>` prints the pieces of an existing identity file as JSON and exits;
+//! `--identity` reads one settings line from stdin and prints the device certificate, key and pinned hashes.
 
 mod config;
 mod dns;
@@ -55,6 +56,25 @@ fn import(path: &str) -> ! {
     }
 }
 
+/// `--identity`: the settings line (it holds the key) comes on stdin, never in the arguments.
+fn identity() -> ! {
+    let mut line = String::new();
+    if std::io::stdin().read_line(&mut line).is_err() || line.trim().is_empty() {
+        fail("no settings on stdin");
+    }
+    let out = config::Config::parse(line.trim()).and_then(|cfg| {
+        let pkcs8 = ident::private_key_pkcs8(&cfg.private_key)?;
+        ident::identity(&pkcs8, ident::pins_for(cfg.peer_public_key.as_deref())?)
+    });
+    match out {
+        Ok(i) => {
+            println!("{}", serde_json::to_string(&i).unwrap_or_default());
+            std::process::exit(0)
+        }
+        Err(e) => fail(&e.to_string()),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--import-aether") {
@@ -62,6 +82,9 @@ fn main() {
             Some(p) => import(p),
             None => fail("--import-aether needs a file"),
         }
+    }
+    if args.get(1).map(String::as_str) == Some("--identity") {
+        identity();
     }
     if args.get(1).map(String::as_str) == Some("--version") {
         println!("masque2 {}", env!("CARGO_PKG_VERSION"));

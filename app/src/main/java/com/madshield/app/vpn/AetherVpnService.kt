@@ -326,7 +326,7 @@ class AetherVpnService : VpnService() {
                 SocksProbe.Wait.READY -> {
                     // With a chain on, the port answers before Psiphon/Tor are connected: wait for the
                     // core's own "is ready" announcement before the tunnel bridge is attached.
-                    if (!config.needsReadyWait) Attempt.Ready
+                    if (!engine.needsReadyWait(config)) Attempt.Ready
                     else {
                         val left = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(10_000L)
                         engine.awaitChainReady(left) { job?.isActive == false }

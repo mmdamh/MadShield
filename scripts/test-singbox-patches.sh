@@ -25,6 +25,15 @@ rm -f "$work/drift/protocol/tun/madshield_fd_"*.go
 if python3 "$ROOT/native/singbox-patches/tun-fd/apply.py" "$work/drift" 2>/dev/null; then echo "FAIL: a drifted tree was accepted"; exit 1; fi
 echo "OK: patches apply once and refuse drift"
 
+# h2-no-alpn (experimental MASQUE core): applies once, refuses a second run and a drifted tree.
+python3 "$ROOT/native/singbox-patches/h2-no-alpn/apply.py" "$sb"
+grep -q 'negotiated == "" && c.disableVersionFallback' "$sb/transport/http/client_h2.go"
+if python3 "$ROOT/native/singbox-patches/h2-no-alpn/apply.py" "$sb" 2>/dev/null; then echo "FAIL: second run was accepted"; exit 1; fi
+cp -r "$sb" "$work/drift2"
+sed -i 's/.*MadShield: no ALPN.*//; s/negotiated != "h2"/negotiated != "h9"/' "$work/drift2/transport/http/client_h2.go"
+if python3 "$ROOT/native/singbox-patches/h2-no-alpn/apply.py" "$work/drift2" 2>/dev/null; then echo "FAIL: a drifted tree was accepted"; exit 1; fi
+echo "OK: h2-no-alpn patch applies once and refuses drift"
+
 # wireguard-go patch (update58): applies once to the module version named in go.mod, refuses a second run.
 wg="$(grep -E 'github.com/sagernet/wireguard-go ' "$sb/go.mod" | head -1 | awk '{print $2}' || true)"
 if [ -n "$wg" ]; then

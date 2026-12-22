@@ -269,6 +269,11 @@ jobs:
       - name: Patch sing-box (no netlink network monitor)
         run: python3 native/singbox-patches/no-netlink/apply.py native/sing-box
 
+      # The experimental MASQUE core (a MASQUE-2 account can choose sing-box) needs HTTP/2 even when the server names no
+      # ALPN protocol. The script fails the build unless its target text matches exactly once.
+      - name: Patch sing-box (HTTP/2 without ALPN)
+        run: python3 native/singbox-patches/h2-no-alpn/apply.py native/sing-box
+
       # sing-box 1.15.0-beta.4 needs Go 1.26.11 or newer (its go.mod) and upstream releases it with Go 1.27.5. "1.27" gives
       # the LATEST 1.27 patch release: the Go minor upstream builds this version with (it relies on the
       # badlinkname/checklinkname tags, which a Go minor upstream has not tried may refuse).
@@ -309,7 +314,7 @@ jobs:
         run: |
           set -e
           go build -v -trimpath -o "$GITHUB_WORKSPACE/sing-box-out" \
-            -tags "with_utls,with_wireguard,badlinkname,tfogo_checklinkname0" \
+            -tags "with_utls,with_wireguard,with_quic,badlinkname,tfogo_checklinkname0" \
             -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION}' $(cat release/LDFLAGS) -s -w -buildid=" \
             ./cmd/sing-box
           ls -l "$GITHUB_WORKSPACE/sing-box-out"
@@ -616,6 +621,11 @@ jobs:
       - name: Patch sing-box (no netlink network monitor)
         run: python3 native/singbox-patches/no-netlink/apply.py native/sing-box
 
+      # The experimental MASQUE core (a MASQUE-2 account can choose sing-box) needs HTTP/2 even when the server names no
+      # ALPN protocol. The script fails the build unless its target text matches exactly once.
+      - name: Patch sing-box (HTTP/2 without ALPN)
+        run: python3 native/singbox-patches/h2-no-alpn/apply.py native/sing-box
+
       - name: Install Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -629,7 +639,7 @@ jobs:
         run: |
           set -e
           go build -trimpath -o "$GITHUB_WORKSPACE/sb" \
-            -tags "with_utls,with_wireguard,badlinkname,tfogo_checklinkname0" \
+            -tags "with_utls,with_wireguard,with_quic,badlinkname,tfogo_checklinkname0" \
             -ldflags "$(cat release/LDFLAGS) -s -w -buildid=" ./cmd/sing-box
           "$GITHUB_WORKSPACE/sb" version | head -3
 

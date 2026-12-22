@@ -29,7 +29,9 @@ data class Masque2Account(
     /** HTTP/3 sender: [Masque2.CC_CUBIC] (default), [Masque2.CC_RENO] or [Masque2.CC_BBR]. Ignored over HTTP/2. */
     val congestion: String = Masque2.CC_CUBIC,
     /** [Masque2.EP_AUTO] (the engine also samples the edge's own address ranges) or [Masque2.EP_CUSTOM] (only the list above). */
-    val endpointMode: String = Masque2.EP_AUTO
+    val endpointMode: String = Masque2.EP_AUTO,
+    /** Which program carries the tunnel: [Masque2.CORE_OWN] (this app's engine, default) or [Masque2.CORE_SINGBOX] (experimental). */
+    val core: String = Masque2.CORE_OWN
 )
 
 data class Masque2Book(val items: List<Masque2Account> = emptyList(), val activeId: String? = null) {
@@ -62,6 +64,11 @@ object Masque2 {
     const val EP_CUSTOM = "custom"
     val EP_MODES = listOf(EP_AUTO, EP_CUSTOM)
     fun cleanEndpointMode(s: String?): String = s?.trim()?.lowercase()?.takeIf { it in EP_MODES } ?: EP_AUTO
+
+    const val CORE_OWN = "own"
+    const val CORE_SINGBOX = "singbox"
+    val CORES = listOf(CORE_OWN, CORE_SINGBOX)
+    fun cleanCore(s: String?): String = s?.trim()?.lowercase()?.takeIf { it in CORES } ?: CORE_OWN
 
     const val IP_AUTO = "auto"
     const val IP_V4 = "v4"
@@ -284,7 +291,8 @@ object Masque2 {
         val n = endpointsFor(a).size
         val only = when (cleanIpMode(a.ipMode)) { IP_V4 -> "IPv4 edge"; IP_V6 -> "IPv6 edge"; else -> null }
         val via = when (cleanTransport(a.transport)) { TR_H3 -> "HTTP/3"; TR_H2 -> "HTTP/2"; else -> null }
-        return listOfNotNull(fam.ifEmpty { null }, if (custom) "$n endpoints" else "auto endpoints", only, via).joinToString(" · ")
+        val core = "sing-box".takeIf { cleanCore(a.core) == CORE_SINGBOX }
+        return listOfNotNull(fam.ifEmpty { null }, if (custom) "$n endpoints" else "auto endpoints", only, via, core).joinToString(" · ")
     }
 
     // ------------------------------------------------------------------------------------------------ list
@@ -340,7 +348,8 @@ object Masque2 {
                 linkedMapOf<String, Any?>(
                     "id" to it.id, "name" to it.name, "key" to it.privateKey, "peer" to it.peerPublicKey, "a4" to it.addr4, "a6" to it.addr6,
                     "eps" to it.endpoints, "sni" to it.sni, "mtu" to it.mtu, "ip" to cleanIpMode(it.ipMode),
-                    "tr" to cleanTransport(it.transport), "cc" to cleanCongestion(it.congestion), "em" to cleanEndpointMode(it.endpointMode)
+                    "tr" to cleanTransport(it.transport), "cc" to cleanCongestion(it.congestion), "em" to cleanEndpointMode(it.endpointMode),
+                    "core" to cleanCore(it.core)
                 )
             }
         )
@@ -361,7 +370,7 @@ object Masque2 {
                 s("a4").takeIf { isIpv4(it) }.orEmpty(), s("a6").takeIf { isIpv6(it) }.orEmpty(),
                 (m["eps"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.let(::normalizeEndpoint) }.filterNot(::isWireGuardEdge).distinct().take(16),
                 s("sni"), ((m["mtu"] as? Number)?.toInt() ?: 0).let { if (it == 0) 0 else it.coerceIn(MIN_MTU, MAX_MTU) },
-                cleanIpMode(s("ip")), cleanTransport(s("tr")), cleanCongestion(s("cc")), cleanEndpointMode(s("em"))
+                cleanIpMode(s("ip")), cleanTransport(s("tr")), cleanCongestion(s("cc")), cleanEndpointMode(s("em")), cleanCore(s("core"))
             )
         }.distinctBy { it.id }.take(MAX_ACCOUNTS)
         return Masque2Book(items, (root["active"] as? String)?.takeIf { a -> items.any { it.id == a } } ?: items.firstOrNull()?.id)

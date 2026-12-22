@@ -1,0 +1,65 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": false
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "dns-tunnel",
+        "server": "1.0.0.1",
+        "detour": "proxy"
+      }
+    ],
+    "final": "dns-tunnel",
+    "strategy": "prefer_ipv4"
+  },
+  "inbounds": [
+    {
+      "type": "socks",
+      "tag": "in",
+      "listen": "127.0.0.1",
+      "listen_port": 1823
+    }
+  ],
+  "endpoints": [
+    {
+      "type": "masque-client",
+      "tag": "proxy",
+      "server": "162.159.198.1",
+      "server_port": 443,
+      "protocol": "cf-connect-ip",
+      "path": "/",
+      "headers": {
+        "Host": "cloudflareaccess.com"
+      },
+      "version": 3,
+      "disable_version_fallback": true,
+      "tls": {
+        "enabled": true,
+        "server_name": "www.cloudflare.com",
+        "certificate_public_key_sha256": [
+          "61kbNqsmumF+mDcZGMELzerjdC2252VD+UvlJNzh1VU=",
+          "Kji2myVmlsCaEfvxR0/jkCNjYzqwDdnCl7LeZJty1y4=",
+          "P7sddFLTKziB60tdSEIURba52PUiWVnwM1MtUCY3sEA="
+        ],
+        "client_certificate": [
+          "-----BEGIN CERTIFICATE-----\nMIIBATCBqKADAgECAhQlwM50aIXj54FuVH1Fz16HnK2kRjAKBggqhkjOPQQDAjAA\nMCAXDTc1MDEwMTAwMDAwMFoYDzQwOTYwMTAxMDAwMDAwWjAAMFkwEwYHKoZIzj0C\nAQYIKoZIzj0DAQcDQgAEFu9cO7EV3A8RycdjUWgmSevP16DtbkHywPxPQYLSI0Gb\nDvL3ltPFBnxcq1TIDvt/T2MvsOiSihNfrThZNQBUGjAKBggqhkjOPQQDAgNIADBF\nAiBLvHyqIRXdGczgaEli3y9m5PYYukE9bWQq7TrWbVZ72AIhAOgUE3Mb3JWbq+sn\nxvURnBXQwpytBiYIDPapiFynbMRT\n-----END CERTIFICATE-----\n"
+        ],
+        "client_key": [
+          "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg+ZV+d7PsNlOFucq5\nZ0D1eZ1SBUd6YsgRRmlI5J7qU9GhRANCAAQW71w7sRXcDxHJx2NRaCZJ68/XoO1u\nQfLA/E9BgtIjQZsO8veW08UGfFyrVMgO+39PYy+w6JKKE1+tOFk1AFQa\n-----END PRIVATE KEY-----\n"
+        ]
+      },
+      "address": [
+        "172.16.0.2/32",
+        "2606:4700:110:8000::2/128"
+      ],
+      "mtu": 1280,
+      "keep_alive_period": "20s"
+    }
+  ],
+  "route": {
+    "final": "proxy"
+  }
+}

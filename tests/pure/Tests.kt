@@ -214,6 +214,7 @@ fun main() {
     uiOptionTests()
     setupTests()
     masque2Tests()
+    masque2SingBoxTests()
 
     println(if (fails == 0) "ALL PASSED" else "$fails FAILED")
     if (fails > 0) kotlin.system.exitProcess(1)

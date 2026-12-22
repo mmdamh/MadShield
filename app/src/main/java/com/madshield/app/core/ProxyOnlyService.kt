@@ -120,7 +120,7 @@ class ProxyOnlyService : Service() {
                         TunnelConfig.SOCKS_HOST, engine.probePort, timeout,
                         engineAlive = { engine.isRunning }, cancelled = { self?.isActive == false }, auth = engine.probeAuth
                     )
-                    if (w != SocksProbe.Wait.READY || !c.needsReadyWait) return w
+                    if (w != SocksProbe.Wait.READY || !engine.needsReadyWait(c)) return w
                     // Psiphon/Tor's local proxy answers before the chain is connected: wait for "is ready".
                     val left = (timeout - (System.currentTimeMillis() - t0)).coerceAtLeast(10_000L)
                     return when (val r = engine.awaitChainReady(left) { self?.isActive == false }) {
@@ -247,7 +247,7 @@ class ProxyOnlyService : Service() {
                     TunnelConfig.SOCKS_HOST, engine.probePort,
                     PowerPolicy.HEALTH_CONNECT_TIMEOUT_MS, PowerPolicy.HEALTH_READ_TIMEOUT_MS, engine.probeAuth
                 ) &&
-                (!config.needsReadyWait || engine.chainReady) &&
+                (!engine.needsReadyWait(config) || engine.chainReady) &&
                 engine.chainStillWorks(isScreenOn()) // custom chain only: a rare end-to-end check, screen on
             if (!ok && engine.swapping) continue // a switch started while this probe was running
             if (ok) {
@@ -347,7 +347,7 @@ class ProxyOnlyService : Service() {
             engineAlive = { engine.isRunning }, cancelled = { self?.isActive == false }, auth = engine.probeAuth
         )
         if (w != SocksProbe.Wait.READY) { lastFailureWasChain = false; return false }
-        if (!c.needsReadyWait) { lastFailureWasChain = false; return true }
+        if (!engine.needsReadyWait(c)) { lastFailureWasChain = false; return true }
         val reason = engine.awaitChainReady(timeout) { self?.isActive == false }
         if (reason == null) { lastFailureWasChain = false; return true }
         if (reason == "cancelled") throw CancellationException("restart cancelled")

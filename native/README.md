@@ -103,9 +103,13 @@ re-read aether-core's `cli.rs` (flag names), `routing.rs` (rule file format) and
   *through* the Aether core's SOCKS (`detour`), no TUN, no rules, and no DNS except for WireGuard (update55), which must
   resolve names itself and does so inside its own tunnel.
 * `native/singbox.pin` is the exact commit (v1.15.0-beta.4). Build: static ELF, `CGO_ENABLED=0`, tags
-  `with_utls,with_wireguard,badlinkname,tfogo_checklinkname0` (WireGuard runs on sing-tun's own stack in 1.15, so no
-  `with_gvisor`), the linker flags from sing-box's own `release/LDFLAGS`. Needs Go 1.26.11 (its `go.mod`); CI uses the
+  `with_utls,with_wireguard,with_quic,badlinkname,tfogo_checklinkname0` (WireGuard runs on sing-tun's own stack in 1.15,
+  so no `with_gvisor`; `with_quic` is for the experimental MASQUE core below), the linker flags from sing-box's own `release/LDFLAGS`. Needs Go 1.26.11 (its `go.mod`); CI uses the
   latest Go 1.27, the minor upstream releases it with.
+* **Experimental MASQUE core:** a MASQUE-2 account can choose sing-box instead of `native/masque2`. Then this same
+  binary runs sing-box's `masque-client` (`core/Masque2SingBox.kt`; goldens `tests/pure/golden/masque-*.json`), with the
+  device certificate made by `libmasque2.so --identity`. `singbox-patches/h2-no-alpn` lets its HTTP/2 flavour carry on
+  when the server names no ALPN protocol. Not yet tried against a real server.
 * The job is `continue-on-error`: if it fails, the APK is built without `libsingbox.so` and the custom chain says
   so in the app. `singbox-config-check` runs the real `sing-box check` on `tests/pure/golden/*.json`
   (the files the app's builder produces; the pure tests compare them byte for byte).

@@ -158,3 +158,68 @@ fun masque2Tests() {
             Masque2.fromImportOutput("", "x") is Masque2Import.Err && Masque2.fromImportOutput("{bad", "x") is Masque2Import.Err &&
             Masque2.fromImportOutput("""{"private_key":"x"}""", "x") is Masque2Import.Err)
 }
+
+/**
+ * The experimental core (sing-box's MASQUE client): what it is told. The certificate and key are a throw-away pair made
+ * from the engine's own test key, used nowhere; the golden files also go through the real `sing-box check` in CI.
+ */
+fun masque2SingBoxTests() {
+    val cert = "-----BEGIN CERTIFICATE-----\nMIIBATCBqKADAgECAhQlwM50aIXj54FuVH1Fz16HnK2kRjAKBggqhkjOPQQDAjAA\nMCAXDTc1MDEwMTAwMDAwMFoYDzQwOTYwMTAxMDAwMDAwWjAAMFkwEwYHKoZIzj0C\nAQYIKoZIzj0DAQcDQgAEFu9cO7EV3A8RycdjUWgmSevP16DtbkHywPxPQYLSI0Gb\nDvL3ltPFBnxcq1TIDvt/T2MvsOiSihNfrThZNQBUGjAKBggqhkjOPQQDAgNIADBF\nAiBLvHyqIRXdGczgaEli3y9m5PYYukE9bWQq7TrWbVZ72AIhAOgUE3Mb3JWbq+sn\nxvURnBXQwpytBiYIDPapiFynbMRT\n-----END CERTIFICATE-----\n"
+    val pem = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg+ZV+d7PsNlOFucq5\nZ0D1eZ1SBUd6YsgRRmlI5J7qU9GhRANCAAQW71w7sRXcDxHJx2NRaCZJ68/XoO1u\nQfLA/E9BgtIjQZsO8veW08UGfFyrVMgO+39PYy+w6JKKE1+tOFk1AFQa\n-----END PRIVATE KEY-----\n"
+    val pins = listOf("61kbNqsmumF+mDcZGMELzerjdC2252VD+UvlJNzh1VU=", "Kji2myVmlsCaEfvxR0/jkCNjYzqwDdnCl7LeZJty1y4=", "P7sddFLTKziB60tdSEIURba52PUiWVnwM1MtUCY3sEA=")
+    val id = Masque2SingBox.Identity(cert, pem, pins)
+    val line = MiniJson.write(linkedMapOf("cert" to cert, "key" to pem, "pins" to pins), indent = 0).replace(Regex("\\s*\\n\\s*"), "")
+    check("core: the identity line is read", Masque2SingBox.parseIdentity(line) == id)
+    check("core: an error line or a half answer is not an identity", Masque2SingBox.parseIdentity("error=nope") == null &&
+        Masque2SingBox.parseIdentity("") == null && Masque2SingBox.parseIdentity("{\"cert\":\"x\",\"key\":\"y\",\"pins\":[]}") == null)
+
+    val acc = Masque2Account("abcd1234", "A", "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg+ZV+d7PsNlOFucq5Z0D1", addr4 = "172.16.0.2",
+        addr6 = "2606:4700:110:8000::2", core = Masque2.CORE_SINGBOX)
+    check("core: the choice is kept with the account", Masque2.decode(Masque2.encode(Masque2Book(listOf(acc), acc.id))).active?.core == Masque2.CORE_SINGBOX)
+    check("core: an account saved before this choice uses the app's own engine", Masque2.cleanCore(null) == Masque2.CORE_OWN &&
+        Masque2.cleanCore("junk") == Masque2.CORE_OWN && Masque2Account("abcd1234", "A", "k").core == Masque2.CORE_OWN)
+
+    check("core: a remembered line is read both ways", Masque2SingBox.parseRemembered("h2 1.2.3.4:443 yahoo.com\n") == Masque2SingBox.Target(true, "1.2.3.4:443", "yahoo.com") &&
+        Masque2SingBox.parseRemembered("1.2.3.4:443") == Masque2SingBox.Target(false, "1.2.3.4:443", ""))
+    check("core: junk is not a remembered line", listOf(null, "", "h9 1.2.3.4:443 x", "h3 name:443 x", "a b").all { Masque2SingBox.parseRemembered(it) == null })
+    val t = Masque2SingBox.targets(acc, null)
+    check("core: first HTTP/3 then HTTP/2 to the same address, then the next", t[0] == Masque2SingBox.Target(false, "162.159.198.1:443", "www.cloudflare.com") &&
+        t[1] == t[0].copy(h2 = true) && t[2].endpoint == "162.159.198.2:443" && !t[2].h2)
+    check("core: every combination once, then another name", t.size == t.distinct().size && t.size == 2 * 2 * 3 && t[4].sni == "yahoo.com")
+    val r = Masque2SingBox.targets(acc, "h2 162.159.199.7:443 kept.example")
+    check("core: what worked last is tried first, and its transport leads", r[0] == Masque2SingBox.Target(true, "162.159.199.7:443", "kept.example") &&
+        r[1] == r[0].copy(h2 = false) && r.size == r.distinct().size)
+    check("core: a fixed transport and name are obeyed", Masque2SingBox.targets(acc.copy(transport = Masque2.TR_H2, sni = "mine.example"), "h3 162.159.199.7:443 x")
+        .all { it.h2 && it.sni == "mine.example" })
+    check("core: the address family is obeyed", Masque2SingBox.targets(acc.copy(ipMode = Masque2.IP_V6), "h3 162.159.198.1:443 x").all { Masque2.isIpv6Endpoint(it.endpoint) })
+    check("core: a remembered WireGuard gateway is not used", Masque2SingBox.targets(acc, "h3 162.159.192.5:443 x").none { Masque2.isWireGuardEdge(it.endpoint) })
+    check("core: own-list mode does not take an address from memory", Masque2SingBox.targets(acc.copy(endpointMode = Masque2.EP_CUSTOM, endpoints = listOf("162.159.198.9:443")),
+        "h3 162.159.199.7:443 x").none { it.endpoint == "162.159.199.7:443" })
+
+    fun cfg(h2: Boolean, a: Masque2Account = acc, dns: List<String> = listOf("1.0.0.1")) = Masque2SingBox.build(
+        a, Masque2SingBox.Target(h2, "162.159.198.1:443", "www.cloudflare.com"), id, 1823, 1280, 20, dns)
+    fun m(v: Any?) = v as Map<*, *>
+    val h3 = m(MiniJson.parseObject(cfg(false))!!)
+    val e3 = m((h3["endpoints"] as List<*>)[0])
+    check("core h3: version 3, no fallback, extended CONNECT", e3["version"].toString().startsWith("3") && e3["disable_version_fallback"] == true &&
+        e3["protocol"] == "cf-connect-ip" && !e3.containsKey("http2_connect_mode") && !e3.containsKey("capsule_include_context_id"))
+    check("core h3: the edge is pinned and gets the device certificate", m(e3["tls"])["certificate_public_key_sha256"] == pins &&
+        (m(e3["tls"])["client_certificate"] as List<*>)[0] == cert && !m(e3["tls"]).containsKey("alpn") && !m(e3["tls"]).containsKey("insecure"))
+    check("core h3: the authority is the edge's", m(e3["headers"]) == mapOf("Host" to "cloudflareaccess.com"))
+    val e2 = m((m(MiniJson.parseObject(cfg(true))!!)["endpoints"] as List<*>)[0])
+    check("core h2: plain CONNECT, protocol in a header, bare packets", e2["version"].toString().startsWith("2") && e2["http2_connect_mode"] == "plain" &&
+        e2["capsule_include_context_id"] == false && m(e2["headers"])["Cf-Connect-Proto"] == "cf-connect-ip" && m(e2["tls"])["alpn"] == listOf("h2"))
+    val dnsBlock = m(h3["dns"])
+    check("core: names are looked up inside the tunnel", m((dnsBlock["servers"] as List<*>)[0]).let { it["detour"] == "proxy" && it["server"] == "1.0.0.1" } &&
+        m(h3["route"])["final"] == "proxy" && !h3.containsKey("outbounds"))
+    check("core: without a usable resolver there is a default one", m((m(m(MiniJson.parseObject(cfg(false, dns = listOf("dns.example")))!!)["dns"])["servers"] as List<*>)[0])["server"] == "1.1.1.1")
+    check("core: an account without tunnel addresses is refused", runCatching { cfg(false, acc.copy(addr4 = "", addr6 = "")) }.isFailure)
+    check("core: it listens on loopback only", m((h3["inbounds"] as List<*>)[0])["listen"] == "127.0.0.1")
+
+    val root = System.getenv("MADSHIELD_ROOT") ?: "."
+    for ((name, text) in linkedMapOf("masque-h3.json" to cfg(false), "masque-h2.json" to cfg(true))) {
+        val f = java.io.File(java.io.File(root, "tests/pure/golden"), name)
+        if (System.getenv("UPDATE_GOLDEN") == "1") f.writeText(text)
+        check("golden: $name matches the builder", f.isFile && f.readText() == text)
+    }
+}

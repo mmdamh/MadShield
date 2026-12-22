@@ -1023,6 +1023,11 @@
     <string name="tile_setup_reconnect">برای اعمال دوباره وصل شوید</string>
     <string name="m2_ip">نوع آدرس لبه</string>
     <string name="m2_ip_auto">خودکار</string>
+    <string name="m2_core">هستهٔ تونل</string>
+    <string name="m2_core_own">MadShield</string>
+    <string name="m2_core_own_help">هستهٔ خود برنامه: چند آدرس و هر دو نوع اتصال را هم‌زمان امتحان می‌کند.</string>
+    <string name="m2_core_singbox_help">آزمایشی است و هنوز روی شبکهٔ واقعی امتحان نشده. در هر تلاش فقط یک آدرس و یک نوع اتصال: اگر وصل نشد دوباره اتصال را بزنید تا بعدی را امتحان کند. برای مقایسهٔ سرعت و مصرف باتری با هستهٔ خود برنامه است.</string>
+    <string name="m2_transport_turns_help">با sing-box این دو نوبتی امتحان می‌شوند، در هر تلاش یکی، نه هم‌زمان.</string>
     <string name="m2_transport">نوع اتصال</string>
     <string name="m2_transport_auto_help">HTTP/3 (روی UDP) را همان لحظه و HTTP/2 (روی TCP) را کمی بعد امتحان می‌کند و هرکدام زودتر وصل شد را نگه می‌دارد.</string>
     <string name="m2_transport_h3_help">فقط HTTP/3 (UDP و QUIC). روی شبکهٔ خوب سریع‌تر است و جایی که UDP بسته است کار نمی‌کند.</string>

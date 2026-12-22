@@ -201,6 +201,30 @@ pub fn client_tls(pkcs8: &[u8], pins: Vec<[u8; 32]>) -> Result<rustls::ClientCon
     Ok(cfg)
 }
 
+/// What `--identity` prints: the device certificate and key in PEM and the pinned key hashes in base64, for a core that
+/// reads them from its own configuration (the experimental one). The output holds the private key: the app keeps it in
+/// memory only.
+#[derive(serde::Serialize, Debug)]
+pub struct Identity {
+    pub cert: String,
+    pub key: String,
+    pub pins: Vec<String>,
+}
+
+pub fn identity(pkcs8: &[u8], pins: Vec<[u8; 32]>) -> Result<Identity> {
+    let key_pair = rcgen::KeyPair::try_from(pkcs8).map_err(|e| AetherError::other(format!("device key: {e}")))?;
+    let mut params = rcgen::CertificateParams::default();
+    params.distinguished_name = rcgen::DistinguishedName::new();
+    let cert = params
+        .self_signed(&key_pair)
+        .map_err(|e| AetherError::other(format!("device certificate: {e}")))?;
+    Ok(Identity {
+        cert: cert.pem(),
+        key: key_pair.serialize_pem(),
+        pins: pins.iter().map(|p| base64::engine::general_purpose::STANDARD.encode(p)).collect(),
+    })
+}
+
 /// What `--import-aether` prints: the pieces of an Aether identity file that this engine needs.
 #[derive(serde::Serialize, Default)]
 pub struct Imported {
@@ -281,6 +305,16 @@ mod tests {
         assert_eq!(pins.len(), 1);
         assert_eq!(pins[0].as_slice(), Sha256::digest(kp.public_key_der()).as_slice());
         assert!(pins_for(Some("AAAA")).is_err());
+    }
+
+    #[test]
+    fn the_identity_for_the_other_core_is_the_same_key_as_pem_with_the_pins() {
+        let der = private_key_pkcs8(TEST_PKCS8_PEM).unwrap();
+        let id = identity(&der, pins_for(None).unwrap()).unwrap();
+        assert!(id.cert.starts_with("-----BEGIN CERTIFICATE-----"));
+        assert_eq!(private_key_pkcs8(&id.key).unwrap(), der);
+        assert_eq!(id.pins.len(), 3);
+        assert_eq!(b64(&id.pins[0]).unwrap(), BUILTIN_PINS[0].to_vec());
     }
 
     #[test]

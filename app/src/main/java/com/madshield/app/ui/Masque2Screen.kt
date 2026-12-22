@@ -268,6 +268,7 @@ private fun EditAccountSheet(
     var epMode by remember { mutableStateOf(Masque2.cleanEndpointMode(account.endpointMode)) }
     var transport by remember { mutableStateOf(Masque2.cleanTransport(account.transport)) }
     var congestion by remember { mutableStateOf(Masque2.cleanCongestion(account.congestion)) }
+    var core by remember { mutableStateOf(Masque2.cleanCore(account.core)) }
     var askDelete by remember { mutableStateOf(false) }
 
     val (goodEndpoints, badEndpoints) = remember(endpoints) { Masque2.parseEndpoints(endpoints) }
@@ -334,9 +335,23 @@ private fun EditAccountSheet(
                         when (transport) {
                             Masque2.TR_H3 -> R.string.m2_transport_h3_help
                             Masque2.TR_H2 -> R.string.m2_transport_h2_help
-                            else -> R.string.m2_transport_auto_help
+                            // the experimental core does not race the two, it takes turns
+                            else -> if (core == Masque2.CORE_SINGBOX) R.string.m2_transport_turns_help else R.string.m2_transport_auto_help
                         }
                     ),
+                    modifier = Modifier.padding(top = 8.dp), tone = MadTone.Info
+                )
+            }
+            MadPad {
+                MadSegments(
+                    options = listOf(
+                        MadSeg(Masque2.CORE_OWN, stringResource(R.string.m2_core_own)),
+                        MadSeg(Masque2.CORE_SINGBOX, "sing-box")
+                    ),
+                    selected = core, onSelect = { core = it }, label = stringResource(R.string.m2_core)
+                )
+                MadNotice(
+                    stringResource(if (core == Masque2.CORE_SINGBOX) R.string.m2_core_singbox_help else R.string.m2_core_own_help),
                     modifier = Modifier.padding(top = 8.dp), tone = MadTone.Info
                 )
             }
@@ -354,7 +369,7 @@ private fun EditAccountSheet(
                         supporting = stringResource(R.string.m2_sni_help)
                     )
                 }
-                if (transport != Masque2.TR_H2) {
+                if (transport != Masque2.TR_H2 && core == Masque2.CORE_OWN) {
                     MadPad {
                         MadSegments(
                             options = listOf(MadSeg(Masque2.CC_CUBIC, "Cubic"), MadSeg(Masque2.CC_RENO, "Reno"), MadSeg(Masque2.CC_BBR, "BBR")),
@@ -404,6 +419,7 @@ private fun EditAccountSheet(
                                     endpointMode = epMode,
                                     transport = transport,
                                     congestion = congestion,
+                                    core = core,
                                     privateKey = if (newKey.isBlank()) account.privateKey else newKey.trim()
                                 )
                             )
