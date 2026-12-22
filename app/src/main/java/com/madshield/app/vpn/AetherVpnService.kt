@@ -461,6 +461,10 @@ class AetherVpnService : VpnService() {
             var lastAppCpuTicks = 0L
             // update58: per-process ticks, and the tunnel byte counter at the last two CPU samples (for "CPU% per Mbps")
             var lastProcTicks: Map<String, Long>? = null
+            // the start of the current screen-off stretch, for one summary line at its end
+            var idleAt = 0L
+            var idleProcTicks: Map<String, Long>? = null
+            var idleAppTicks: Long? = null
             var ctrNowTotal = -1L; var ctrNowAt = 0L      // newest counter reading
             var ctrBaseTotal = -1L; var ctrBaseAt = 0L    // the reading that was newest at the previous CPU sample
             var firstFailAt = 0L
@@ -596,6 +600,19 @@ class AetherVpnService : VpnService() {
                         val now = android.os.SystemClock.elapsedRealtime()
                         // Screen off / idle: no CPU sampling at all, and the baseline is dropped so the next
                         // sample (screen on again) measures a clean window.
+                        if (!cadence.sampleCpu && idleAt == 0L) {
+                            idleAt = now
+                            idleProcTicks = engine.cpuTicksByProcess()
+                            idleAppTicks = runCatching { CpuSampler.parseTicks(File("/proc/self/stat").readText()) }.getOrNull()
+                        } else if (cadence.sampleCpu && idleAt != 0L) {
+                            val before = idleProcTicks
+                            val after = engine.cpuTicksByProcess()
+                            if (before != null && after != null) {
+                                val appNow = runCatching { CpuSampler.parseTicks(File("/proc/self/stat").readText()) }.getOrNull()
+                                CpuReport.whileIdle(before, after, idleAppTicks, appNow, now - idleAt)?.let { RingLogBuffer.append("[power] $it") }
+                            }
+                            idleAt = 0L
+                        }
                         if (!cadence.sampleCpu) { lastCpuAt = 0L; lastAppCpuAt = 0L; lastProcTicks = null; ctrBaseTotal = -1L }
                         else if (now - lastCpuAt >= 60_000L) {
                             val procTicks = engine.cpuTicksByProcess()

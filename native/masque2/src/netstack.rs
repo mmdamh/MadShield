@@ -50,6 +50,11 @@ fn app_queue() -> usize {
 const MAX_INGEST_PER_TICK: usize = 512;
 const MAX_RECV_CHUNKS: usize = 128;
 const BACKPRESSURE_RETRY: std::time::Duration = std::time::Duration::from_millis(2);
+/// An app that does not take its data is asked again after 2, 4, 8 ... up to this long: it cannot wake the loop itself.
+const MAX_BACKPRESSURE_RETRY: std::time::Duration = std::time::Duration::from_millis(50);
+/// The sleep when every open connection is simply waiting: all that happens to it then (a packet, a command, data,
+/// a TCP timer) wakes the loop by itself, so this only catches what has no event of its own.
+const QUIET_TICK: std::time::Duration = std::time::Duration::from_secs(5);
 const DROP_REPORT_STEP: usize = 512;
 const DEFAULT_IDLE_TICK_MS: u64 = 250;
 
@@ -578,8 +583,12 @@ async fn run(
     let mut tx_dropped: usize = 0;
     let mut next_drop_report: usize = DROP_REPORT_STEP;
     let idle_tick = max_idle_tick();
+    // turns in a row in which an app's queue was full: the retry then waits longer each time
+    let mut stalls: u32 = 0;
 
     loop {
+        #[cfg(test)]
+        battery_tests::TURNS.with(|t| t.set(t.get() + 1));
         let now = Instant::now();
         let poll_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             s.iface.poll(now, &mut s.device, &mut s.sockets);
@@ -607,20 +616,7 @@ async fn run(
             }
         }
 
-        let delay = if tcp_busy || udp_busy || !deferred.is_empty() {
-            Some(BACKPRESSURE_RETRY)
-        } else {
-            let polled = s
-                .iface
-                .poll_delay(Instant::now(), &s.sockets)
-                .map(|d| std::time::Duration::from_micros(d.total_micros()));
-
-            if s.tcp_conns.is_empty() && s.udp_conns.is_empty() {
-                polled
-            } else {
-                Some(polled.map_or(idle_tick, |d| d.min(idle_tick)))
-            }
-        };
+        let delay = next_sleep(&mut s, tcp_busy || udp_busy, !deferred.is_empty(), idle_tick, &mut stalls);
 
         tokio::select! {
             biased;
@@ -670,6 +666,69 @@ async fn run(
             _ = sleep_opt(delay) => {}
         }
     }
+}
+
+/// How long the loop may sleep. `app_full`: an app's queue was full this turn. `stuck`: data from an app is waiting for
+/// room in a connection (an acknowledgement from the far end makes that room, and it wakes the loop).
+fn next_sleep(
+    s: &mut NetStack,
+    app_full: bool,
+    stuck: bool,
+    idle_tick: std::time::Duration,
+    stalls: &mut u32,
+) -> Option<std::time::Duration> {
+    if has_ready_work(s) {
+        return Some(BACKPRESSURE_RETRY);
+    }
+    let polled = s
+        .iface
+        .poll_delay(Instant::now(), &s.sockets)
+        .map(|d| std::time::Duration::from_micros(d.total_micros()));
+    let cap = if app_full {
+        *stalls = (*stalls + 1).min(6);
+        Some((BACKPRESSURE_RETRY * (1 << (*stalls - 1))).min(MAX_BACKPRESSURE_RETRY))
+    } else {
+        *stalls = 0;
+        if s.tcp_conns.is_empty() && s.udp_conns.is_empty() {
+            None
+        } else if stuck || has_app_deadlines(s) {
+            Some(idle_tick)
+        } else {
+            Some(idle_tick.max(QUIET_TICK))
+        }
+    };
+    match (polled, cap) {
+        (Some(p), Some(c)) => Some(p.min(c)),
+        (p, c) => p.or(c),
+    }
+}
+
+/// Something can move on the very next turn: queued data with room in its connection, or received data with room in the
+/// app's queue (a turn hands over a limited number of chunks).
+fn has_ready_work(s: &mut NetStack) -> bool {
+    for st in s.tcp_conns.values() {
+        let socket = s.sockets.get_mut::<tcp::Socket>(st.handle);
+        if st.established && !st.pending.is_empty() && socket.can_send() {
+            return true;
+        }
+        if st.established && !st.to_app.is_closed() && st.to_app.capacity() > 0 && socket.can_recv() {
+            return true;
+        }
+    }
+    for st in s.udp_conns.values() {
+        let socket = s.sockets.get_mut::<udp::Socket>(st.handle);
+        if !st.to_app.is_closed() && st.to_app.capacity() > 0 && socket.can_recv() {
+            return true;
+        }
+    }
+    false
+}
+
+/// A connection with a deadline only this code knows about (connecting, closing, its app gone): look often.
+fn has_app_deadlines(s: &NetStack) -> bool {
+    s.tcp_conns
+        .values()
+        .any(|st| !st.established || st.half_closed || st.orphaned_at.is_some() || st.to_app.is_closed())
 }
 
 async fn sleep_opt(delay: Option<std::time::Duration>) {
@@ -1464,5 +1523,150 @@ mod idle_tick_tests {
         assert_eq!(idle_tick_ms_of(Some("1000")), 1000);
         assert_eq!(idle_tick_ms_of(Some("1")), 50);
         assert_eq!(idle_tick_ms_of(Some("99999")), 2000);
+    }
+}
+
+/// How often the netstack loop wakes: every turn costs battery on a phone, so each quiet or stuck situation has a ceiling.
+#[cfg(test)]
+mod battery_tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+    use std::time::Duration;
+
+    thread_local! {
+        /// Loop turns of the netstacks of this test's thread (a `#[tokio::test]` runs on one thread).
+        pub(super) static TURNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    const LOCAL: Ipv4Addr = Ipv4Addr::new(198, 18, 0, 1);
+    const REMOTE: Ipv4Addr = Ipv4Addr::new(93, 184, 216, 34);
+
+    async fn turns_during(d: Duration) -> u64 {
+        TURNS.with(|t| t.set(0));
+        tokio::time::sleep(d).await;
+        TURNS.with(|t| t.get())
+    }
+
+    fn tcp(src_port: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+        let mut tcp = vec![0u8; 20];
+        tcp[0..2].copy_from_slice(&80u16.to_be_bytes());
+        tcp[2..4].copy_from_slice(&src_port.to_be_bytes());
+        tcp[4..8].copy_from_slice(&seq.to_be_bytes());
+        tcp[8..12].copy_from_slice(&ack.to_be_bytes());
+        tcp[12] = 5 << 4;
+        tcp[13] = flags;
+        tcp[14..16].copy_from_slice(&64240u16.to_be_bytes());
+        tcp.extend_from_slice(payload);
+        let sum = |mut acc: u32, b: &[u8]| {
+            for c in b.chunks(2) {
+                acc += u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)]) as u32;
+            }
+            acc
+        };
+        let fold = |mut a: u32| {
+            while a >> 16 != 0 {
+                a = (a & 0xffff) + (a >> 16);
+            }
+            !(a as u16)
+        };
+        let pseudo = sum(sum(6 + tcp.len() as u32, &REMOTE.octets()), &LOCAL.octets());
+        let c = fold(sum(pseudo, &tcp));
+        tcp[16..18].copy_from_slice(&c.to_be_bytes());
+        let total = 20 + tcp.len();
+        let mut ip = vec![0u8; 20];
+        ip[0] = 0x45;
+        ip[2..4].copy_from_slice(&(total as u16).to_be_bytes());
+        ip[8] = 64;
+        ip[9] = 6;
+        ip[12..16].copy_from_slice(&REMOTE.octets());
+        ip[16..20].copy_from_slice(&LOCAL.octets());
+        let c = fold(sum(0, &ip));
+        ip[10..12].copy_from_slice(&c.to_be_bytes());
+        ip.extend_from_slice(&tcp);
+        ip
+    }
+
+    struct Peer {
+        inbound: mpsc::Sender<Vec<u8>>,
+        outbound: mpsc::Receiver<Vec<u8>>,
+        port: u16,
+        client_next: u32,
+    }
+
+    /// One established TCP connection with a far end that then says nothing on its own.
+    async fn established() -> (StackHandle, TcpConn, Peer) {
+        let (inbound_tx, inbound_rx) = mpsc::channel::<Vec<u8>>(1024);
+        let (outbound_tx, mut outbound_rx) = mpsc::channel::<Vec<u8>>(4096);
+        let stack = spawn("198.18.0.1", "fc00::1", 1400, inbound_rx, outbound_tx).expect("netstack");
+        let s2 = stack.clone();
+        let connect = tokio::spawn(async move { s2.open_tcp(SocketAddr::new(REMOTE.into(), 80)).await });
+        let (port, seq) = loop {
+            let p = tokio::time::timeout(Duration::from_secs(3), outbound_rx.recv()).await.expect("a syn").expect("open");
+            if p[9] == 6 && p[33] & 0x12 == 0x02 {
+                break (u16::from_be_bytes([p[20], p[21]]), u32::from_be_bytes([p[24], p[25], p[26], p[27]]));
+            }
+        };
+        inbound_tx.send(tcp(port, 5000, seq.wrapping_add(1), 0x12, &[])).await.expect("syn-ack");
+        let conn = tokio::time::timeout(Duration::from_secs(3), connect).await.expect("in time").expect("task").expect("connected");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while outbound_rx.try_recv().is_ok() {}
+        (stack, conn, Peer { inbound: inbound_tx, outbound: outbound_rx, port, client_next: seq.wrapping_add(1) })
+    }
+
+    #[tokio::test]
+    async fn a_quiet_udp_association_barely_wakes() {
+        let (_inbound_tx, inbound_rx) = mpsc::channel::<Vec<u8>>(64);
+        let (outbound_tx, mut outbound_rx) = mpsc::channel::<Vec<u8>>(64);
+        let stack = spawn("198.18.0.1", "fc00::1", 1400, inbound_rx, outbound_tx).expect("netstack");
+        let udp = stack.open_udp().await.expect("udp");
+        let (tx, _rx) = udp.into_split();
+        tx.send_to(SocketAddr::new(REMOTE.into(), 9999), vec![1, 2, 3]).await.expect("send");
+        outbound_rx.recv().await.expect("the datagram leaves at once");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let turns = turns_during(Duration::from_secs(2)).await;
+        assert!(turns <= 2, "{turns} wake-ups in 2 s with nothing to do");
+    }
+
+    #[tokio::test]
+    async fn a_quiet_tcp_connection_barely_wakes() {
+        let (_stack, _conn, _peer) = established().await;
+        let turns = turns_during(Duration::from_secs(2)).await;
+        assert!(turns <= 2, "{turns} wake-ups in 2 s with nothing to do");
+    }
+
+    #[tokio::test]
+    async fn an_app_that_stops_reading_does_not_spin() {
+        let (_stack, _conn, mut peer) = established().await;
+        // far more chunks than the channel to the app holds; the app never reads them
+        let mut seq = 5001u32;
+        for _ in 0..800 {
+            peer.inbound.send(tcp(peer.port, seq, peer.client_next, 0x18, &[7u8; 200])).await.expect("inbound");
+            seq += 200;
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        while peer.outbound.try_recv().is_ok() {}
+        let turns = turns_during(Duration::from_secs(1)).await;
+        assert!(turns <= 60, "{turns} wake-ups in 1 s while the app reads nothing");
+    }
+
+    #[tokio::test]
+    async fn an_upload_the_far_end_stops_taking_does_not_spin() {
+        let (_stack, conn, mut peer) = established().await;
+        let (tx, _rx) = conn.into_split();
+        let writer = tokio::spawn(async move {
+            // more than the socket buffer and the pending buffer together: the far end never acknowledges any of it
+            for _ in 0..80 {
+                if tx.send(vec![1u8; 16 * 1024]).await.is_err() {
+                    break;
+                }
+            }
+            tx
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        while peer.outbound.try_recv().is_ok() {}
+        let turns = turns_during(Duration::from_secs(1)).await;
+        assert!(turns <= 30, "{turns} wake-ups in 1 s while the upload is stuck");
+        writer.abort();
     }
 }

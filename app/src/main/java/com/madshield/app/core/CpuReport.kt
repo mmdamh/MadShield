@@ -27,6 +27,27 @@ object CpuReport {
         return if (parts.isEmpty()) null else parts.joinToString(", ")
     }
 
+    /** A screen-off stretch shorter than this says too little to be worth a line. */
+    const val MIN_IDLE_MS = 5 * 60_000L
+
+    /**
+     * One line for a whole screen-off stretch, from the ticks read when it began and ended (nothing runs in between
+     * for this): "42 min with the screen off, share of one core: masque2 1.20%, app 0.20%". Null when it was too
+     * short or nothing can be compared.
+     */
+    fun whileIdle(before: Map<String, Long>, after: Map<String, Long>, appBefore: Long?, appAfter: Long?, ms: Long): String? {
+        if (ms < MIN_IDLE_MS) return null
+        fun part(name: String, b: Long, a: Long) = "%s %.2f%%".format(java.util.Locale.ROOT, name, CpuSampler.percent(b, a, ms))
+        val parts = ORDER.mapNotNull { name ->
+            val b = before[name] ?: return@mapNotNull null
+            val a = after[name] ?: return@mapNotNull null
+            // a process that was started again in between counts from zero: all it used since then
+            part(name, if (a < b) 0L else b, a)
+        } + listOfNotNull(if (appBefore != null && appAfter != null) part("app", appBefore, appAfter) else null)
+        if (parts.isEmpty()) return null
+        return "${ms / 60_000} min with the screen off, share of one core: " + parts.joinToString(", ")
+    }
+
     /** "1.20 Mbps: engine 42.9, app 12.0, together 54.9 CPU% per Mbps", or a note when the tunnel carried too little. */
     fun perMbps(enginePct: Double?, appPct: Double?, mbps: Double?): String {
         if (mbps == null) return "traffic unknown (no tunnel counters)"

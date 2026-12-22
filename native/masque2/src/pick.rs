@@ -25,6 +25,9 @@ pub const HEAD_START: Duration = Duration::from_millis(250);
 pub const H3_MAX: usize = 8;
 pub const H2_BATCH: usize = 10;
 pub const H2_BATCHES: usize = 2;
+/// Sizes of a [`Roster::lean`] round.
+pub const LEAN_H3_EACH: usize = 2;
+pub const LEAN_H2: usize = 4;
 const EDGE_PORT: u16 = 443;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,6 +312,24 @@ pub fn roster(inp: &Inputs, rng: &mut impl Rng) -> Roster {
     roster
 }
 
+impl Roster {
+    /// The round after a long run of failures: a few candidates of each kind, a different group of HTTP/2 ones each time.
+    /// Trying everything again and again only drains the battery when the network carries none of it.
+    pub fn lean(mut self, round: usize) -> Roster {
+        let (mut now, mut later) = (0, 0);
+        self.h3.retain(|s| {
+            let n = if s.delay == Duration::ZERO { &mut now } else { &mut later };
+            *n += 1;
+            *n <= LEAN_H3_EACH
+        });
+        if !self.h2.is_empty() {
+            let batch = self.h2.swap_remove(round % self.h2.len());
+            self.h2 = vec![batch.into_iter().take(LEAN_H2).collect()];
+        }
+        self
+    }
+}
+
 /// Preferred family at once, the other one a head start later (when both are used).
 fn family_slots(cands: Vec<Candidate>, prefer_v6: bool, both: bool) -> Vec<Slot> {
     let mut first: Vec<Slot> = Vec::new();
@@ -357,6 +378,20 @@ mod tests {
     }
     fn rng() -> StdRng {
         StdRng::seed_from_u64(7)
+    }
+
+    #[test]
+    fn a_lean_round_is_small_keeps_both_families_and_rotates_its_http2_group() {
+        let n = names();
+        let full = roster(&base(&[], &n), &mut rng());
+        let (h3, h2) = full.count();
+        assert!(h3 > 4 && h2 > LEAN_H2, "{h3} {h2}");
+        let lean = full.clone().lean(0);
+        let (h3n, h2n) = lean.count();
+        assert!(h3n <= 2 * LEAN_H3_EACH && h2n <= LEAN_H2 && h3n > 0 && h2n > 0, "{h3n} {h2n}");
+        assert!(lean.h3.iter().any(|s| is_v6(&s.cand.addr)) && lean.h3.iter().any(|s| !is_v6(&s.cand.addr)));
+        let other = full.lean(1);
+        assert_ne!(lean.h2[0][0].cand.addr, other.h2[0][0].cand.addr, "the next round asks another group");
     }
 
     #[test]

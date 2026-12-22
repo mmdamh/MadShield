@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use socket2::{Domain, Protocol, Socket, Type};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::config::{Config, Congestion};
@@ -35,7 +35,11 @@ const SOCKET_BUF: usize = 512 * 1024;
 const DATAGRAM_BUF: usize = 512 * 1024;
 const CHANNEL: usize = 512;
 /// Seconds to wait after the n-th failed round in a row: quick at first (a network that just came up), slower after.
-const BACKOFF_STEPS: [u64; 10] = [1, 1, 1, 1, 1, 2, 4, 8, 15, 30];
+const BACKOFF_STEPS: [u64; 13] = [1, 1, 1, 1, 1, 2, 4, 8, 15, 30, 60, 120, 300];
+/// From this many failed rounds in a row the rounds are small ([`Roster::lean`]) and the waits long.
+const LEAN_AFTER: usize = 10;
+/// An app asking for a connection ends a long wait, but not sooner than this.
+const DEMAND_FLOOR: Duration = Duration::from_secs(30);
 /// QUIC's own floor for the first packets on IPv6, where a path may carry no more than 1280 bytes in total.
 const V6_INITIAL_MTU: u16 = 1232;
 
@@ -143,6 +147,8 @@ pub struct Params {
     h3_v6: quinn::ClientConfig,
     tls_h2: Arc<rustls::ClientConfig>,
     pub dns: Vec<IpAddr>,
+    /// Told by the SOCKS side when an app asks for a connection while there is no tunnel.
+    pub wanted: Arc<Notify>,
 }
 
 impl Params {
@@ -152,7 +158,7 @@ impl Params {
         for_h2.alpn_protocols = vec![b"h2".to_vec()];
         let h3_v4 = client_config(&cfg, tls.clone(), false)?;
         let h3_v6 = client_config(&cfg, tls, true)?;
-        Ok(Params { cfg, h3_v4, h3_v6, tls_h2: Arc::new(for_h2), dns })
+        Ok(Params { cfg, h3_v4, h3_v6, tls_h2: Arc::new(for_h2), dns, wanted: Arc::new(Notify::new()) })
     }
 
     fn quic_for(&self, addr: &SocketAddr) -> quinn::ClientConfig {
@@ -511,12 +517,24 @@ async fn session(p: &Params, won: Won, stack_tx: &watch::Sender<Option<StackHand
     End::Ended(reason, started.elapsed())
 }
 
-/// Waits `secs` (a rebind cuts it short and resets the count). False when the app said quit.
-async fn pause(secs: u64, failed: &mut usize, ctl: &mut mpsc::Receiver<Control>) -> bool {
+/// Waits `whole` (a rebind cuts it short and resets the count; an app asking for a connection cuts it short once `floor`
+/// has passed). False when the app said quit.
+async fn pause(whole: Duration, floor: Duration, failed: &mut usize, ctl: &mut mpsc::Receiver<Control>, wanted: &Notify) -> bool {
+    let demand = async {
+        tokio::time::sleep(floor).await;
+        wanted.notified().await;
+    };
     tokio::select! {
-        _ = tokio::time::sleep(Duration::from_secs(secs)) => true,
+        _ = tokio::time::sleep(whole) => true,
+        _ = demand => true,
         c = ctl.recv() => match c { Some(Control::Rebind) => { *failed = 0; true } _ => false },
     }
+}
+
+/// The wait after the `round`-th failed round.
+async fn back_off(round: usize, failed: &mut usize, ctl: &mut mpsc::Receiver<Control>, wanted: &Notify) -> bool {
+    let whole = Duration::from_secs(backoff_secs(round));
+    pause(whole, whole.min(DEMAND_FLOOR), failed, ctl, wanted).await
 }
 
 /// Connects, keeps the tunnel up and reconnects for as long as the process lives (until a Quit).
@@ -551,6 +569,7 @@ pub async fn run(p: Params, stack_tx: watch::Sender<Option<StackHandle>>, mut ct
                 &mut rng,
             )
         };
+        let roster = if failed >= LEAN_AFTER { roster.lean(failed) } else { roster };
         let (h3n, h2n) = roster.count();
         say!("state=connecting h3={h3n} h2={h2n} round={failed}");
         let won = match race(&p, roster, &mut ctl).await {
@@ -562,7 +581,7 @@ pub async fn run(p: Params, stack_tx: watch::Sender<Option<StackHandle>>, mut ct
             }
             Err(End::Failed(why)) | Err(End::Ended(why, _)) => {
                 say!("state=down reason={why}");
-                if !pause(backoff_secs(failed), &mut failed, &mut ctl).await {
+                if !back_off(failed, &mut failed, &mut ctl, &p.wanted).await {
                     return;
                 }
                 failed += 1;
@@ -575,7 +594,7 @@ pub async fn run(p: Params, stack_tx: watch::Sender<Option<StackHandle>>, mut ct
             End::Retry => failed = 0,
             End::Failed(why) => {
                 say!("state=down endpoint={} reason={} via={}", good.addr, why, good.via.name());
-                if !pause(backoff_secs(failed), &mut failed, &mut ctl).await {
+                if !back_off(failed, &mut failed, &mut ctl, &p.wanted).await {
                     return;
                 }
                 failed += 1;
@@ -584,7 +603,7 @@ pub async fn run(p: Params, stack_tx: watch::Sender<Option<StackHandle>>, mut ct
                 say!("state=down endpoint={} reason={why} up_secs={}", good.addr, up_for.as_secs());
                 last_good = Some(good);
                 failed = 0;
-                if up_for < Duration::from_secs(5) && !pause(1, &mut failed, &mut ctl).await {
+                if up_for < Duration::from_secs(5) && !pause(Duration::from_secs(1), Duration::from_secs(1), &mut failed, &mut ctl, &p.wanted).await {
                     return; // a session that dies at once must not become a busy loop
                 }
             }
@@ -603,8 +622,25 @@ mod tests {
 
     #[test]
     fn the_backoff_is_quick_first_then_grows_and_stops_at_thirty_seconds() {
-        let v: Vec<u64> = (0..12).map(backoff_secs).collect();
-        assert_eq!(v, vec![1, 1, 1, 1, 1, 2, 4, 8, 15, 30, 30, 30]);
+        let v: Vec<u64> = (0..15).map(backoff_secs).collect();
+        assert_eq!(v, vec![1, 1, 1, 1, 1, 2, 4, 8, 15, 30, 60, 120, 300, 300, 300]);
+    }
+
+    #[tokio::test]
+    async fn an_app_asking_ends_a_long_wait_only_after_the_floor() {
+        let (_tx, mut ctl) = mpsc::channel(1);
+        let wanted = Notify::new();
+        let mut failed = 3;
+        wanted.notify_one();
+        let began = Instant::now();
+        assert!(pause(Duration::from_secs(20), Duration::from_millis(200), &mut failed, &mut ctl, &wanted).await);
+        let took = began.elapsed();
+        assert!(took >= Duration::from_millis(200) && took < Duration::from_secs(5), "{took:?}");
+        // nobody asks: the whole wait passes
+        let began = Instant::now();
+        assert!(pause(Duration::from_millis(300), Duration::from_millis(50), &mut failed, &mut ctl, &wanted).await);
+        assert!(began.elapsed() >= Duration::from_millis(300));
+        assert_eq!(failed, 3, "neither is a success");
     }
 
     #[test]

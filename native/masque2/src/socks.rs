@@ -1,13 +1,14 @@
 //! A small SOCKS5 server on top of the tunnel's netstack: CONNECT (TCP) and UDP ASSOCIATE. The routing front in
 //! the app sits in front of it, so there is no login and it only listens on the loopback address.
 
+use std::sync::Arc;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 use crate::dns;
 use crate::netstack::StackHandle;
@@ -27,6 +28,8 @@ const FIN_GRACE: Duration = Duration::from_secs(30);
 #[derive(Clone)]
 pub struct Shared {
     pub stack: watch::Receiver<Option<StackHandle>>,
+    /// Told when an app asks for a connection and there is no tunnel: the connector may then try again sooner.
+    pub wanted: Arc<Notify>,
     pub dns: Vec<IpAddr>,
     pub udp: bool,
 }
@@ -137,6 +140,7 @@ async fn address_of(stack: &StackHandle, sh: &Shared, target: &Target) -> Option
 
 async fn connect(mut s: TcpStream, sh: Shared, target: Target) -> io::Result<()> {
     let Some(stack) = sh.stack.borrow().clone() else {
+        sh.wanted.notify_one();
         return reply(&mut s, REP_NET_UNREACHABLE, zero()).await;
     };
     let Some(addr) = address_of(&stack, &sh, &target).await else {
@@ -221,6 +225,7 @@ fn parse_udp(p: &[u8]) -> Option<(Target, usize)> {
 
 async fn associate(mut s: TcpStream, sh: Shared) -> io::Result<()> {
     let Some(stack) = sh.stack.borrow().clone() else {
+        sh.wanted.notify_one();
         return reply(&mut s, REP_NET_UNREACHABLE, zero()).await;
     };
     let sock = UdpSocket::bind("127.0.0.1:0").await?;

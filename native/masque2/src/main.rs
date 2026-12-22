@@ -88,6 +88,7 @@ async fn async_main() {
     let (stack_tx, stack_rx) = watch::channel(None);
     let (ctl_tx, ctl_rx) = mpsc::channel(8);
     let params = tunnel::Params::new(cfg, tls, shared_dns.clone()).unwrap_or_else(|e| fail(&e));
+    let wanted = params.wanted.clone();
     tokio::spawn(tunnel::run(params, stack_tx, ctl_rx));
 
     // commands from the app; the end of stdin is the end of the engine
@@ -118,5 +119,5 @@ async fn async_main() {
         Err(e) => fail(&format!("cannot listen on {listen}: {e}")),
     };
     println!("state=listening socks={listen}");
-    socks::serve(listener, socks::Shared { stack: stack_rx, dns: shared_dns, udp }).await;
+    socks::serve(listener, socks::Shared { stack: stack_rx, wanted, dns: shared_dns, udp }).await;
 }

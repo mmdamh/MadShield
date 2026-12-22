@@ -1325,6 +1325,11 @@ fun routeFrontTests() {
         check("cpu report: by process lists those in both samples, in fixed order",
             CpuReport.byProcess(mapOf("singbox" to 100L, "aether" to 0L), mapOf("singbox" to 400L, "aether" to 600L, "psiphon" to 5L), 60_000L) ==
                 "aether 10.0%, singbox 5.0%")
+        check("cpu report: screen-off line", CpuReport.whileIdle(mapOf("masque2" to 100L), mapOf("masque2" to 700L), 0L, 60L, 600_000L) ==
+            "10 min with the screen off, share of one core: masque2 1.00%, app 0.10%")
+        check("cpu report: a restarted process counts from zero", CpuReport.whileIdle(mapOf("singtun" to 900L), mapOf("singtun" to 300L), null, null, 600_000L) ==
+            "10 min with the screen off, share of one core: singtun 0.50%")
+        check("cpu report: a short screen-off stretch says nothing", CpuReport.whileIdle(mapOf("aether" to 0L), mapOf("aether" to 50L), null, null, 60_000L) == null)
         check("cpu report: by process with nothing in common = null", CpuReport.byProcess(mapOf("aether" to 1L), mapOf("singbox" to 2L), 60_000L) == null)
         check("cpu report: per Mbps divides", CpuReport.perMbps(40.0, 10.0, 2.0) == "2.00 Mbps: engine 20.0, app 5.0, together 25.0 CPU% per Mbps")
         check("cpu report: tiny traffic is not divided by", CpuReport.perMbps(40.0, 10.0, 0.01).contains("too little traffic"))
