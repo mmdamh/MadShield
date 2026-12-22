@@ -42,4 +42,13 @@ fun connectionViewTests() {
     check("blocked: the same name and port over TCP and UDP are two rows", snap.blocked.size == 2)
     check("blocked: identical UDP requests fold into one row with a count", snap.blocked.first { it.proto == ConnProto.UDP }.repeat == 2 && snap.blocked.first { it.proto == ConnProto.TCP }.repeat == 1)
     check("blocked: all three are counted in the total", snap.blockedTotal == 3L)
+
+    // ---------------------------------------------------------------- the list while connections come and go
+    val busy = ConnTracker()
+    val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+    val churn = Thread { while (!stop.get()) busy.close(busy.open("h.example", true, 443, RouteAction.PROXY) { }) }
+    churn.start()
+    val failure = runCatching { repeat(400_000) { busy.snapshot() } }.exceptionOrNull()
+    stop.set(true); churn.join()
+    check("tracker: reading the list while a connection closes never fails", failure == null)
 }

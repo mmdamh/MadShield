@@ -159,7 +159,8 @@ class ConnTracker(private val clock: () -> Long = { System.nanoTime() / 1_000_00
     /** Newest connection first. */
     fun snapshot(): ConnSnapshot {
         val now = clock()
-        val live = active.values.sortedByDescending { it.id }.map {
+        // copied first: sorting the live view directly fails when a connection closes while it is being read
+        val live = ArrayList(active.values).sortedByDescending { it.id }.map {
             ConnView(it.id, it.name, it.hasName, it.port, it.route, now - it.openedAtMs, it.upBytes(), it.downBytes())
         }
         val gone = synchronized(refused) {
