@@ -11,7 +11,9 @@ object CpuReport {
     const val MIN_MBPS = 0.1
 
     /** Process names in the order they are printed (they are the keys of [EngineProcessManager.cpuTicksByProcess]). */
-    val ORDER = listOf("aether", "psiphon", "singbox", "singtun", "fxvpn", "masque2")
+    const val MASQUE_CORE = "masque-core"
+
+    val ORDER = listOf("aether", "psiphon", "singbox", MASQUE_CORE, "singtun", "fxvpn", "masque2")
 
     /** Megabits per second for [bytes] moved in [ms], or null when the window is empty or the counter went backwards. */
     fun mbps(bytes: Long, ms: Long): Double? =

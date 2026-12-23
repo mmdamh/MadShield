@@ -65,6 +65,7 @@ class EngineProcessManager(private val context: Context) {
         private const val SWAP_VERIFY_MS = 25_000L
         /** How long one try of the experimental MASQUE core gets before it is given up. */
         private const val CORE_PROOF_MS = 20_000L
+        private const val CORE_TRIES_FILE = "m2-core-tries"
         /** How long the chain waits for the core to accept connections before it gives up starting. */
         private const val CHAIN_CORE_WAIT_MS = 90_000L
         private const val HELPER_START_MS = 5_000L
@@ -93,8 +94,11 @@ class EngineProcessManager(private val context: Context) {
     @Volatile private var coreStartedAt = 0L
     @Volatile private var coreTarget = ""
     private var coreProofJob: Job? = null
-    private var coreTries = 0
-    private var coreTriesFor = ""
+    private var coreTryNumber = 0
+    @Volatile private var coreRejected = false
+
+    /** The experimental core is running but no request has gone through it: its local port answers, the tunnel does not. */
+    val coreUnproven: Boolean get() = coreNeedsProof && !coreProven
 
     /** Whether "connected" must wait for more than the listening port (see [EngineConfig.needsReadyWait]). */
     fun needsReadyWait(config: EngineConfig): Boolean = config.needsReadyWait || coreNeedsProof
@@ -195,6 +199,7 @@ class EngineProcessManager(private val context: Context) {
         chainReady = false
         coreNeedsProof = false
         coreProven = false
+        coreRejected = false
         synchronized(chainLock) { generation++ }
         foxyConnection = config.engineKind == EngineKind.FIREFOX
         if (config.engineKind == EngineKind.FIREFOX) {
@@ -334,7 +339,7 @@ class EngineProcessManager(private val context: Context) {
             )
         }
 
-        val env = if (sbCore) Chain.goEnv(false) + ("TMPDIR" to context.cacheDir.absolutePath)
+        val env = if (sbCore) Chain.goEnv(true) + ("TMPDIR" to context.cacheDir.absolutePath) // the packet-heavy settings
         else if (m2) masque2Env(config) else EngineEnvironment.build(
             config = config,
             configFilePath = File(context.filesDir, "aether.toml").absolutePath,
@@ -357,11 +362,13 @@ class EngineProcessManager(private val context: Context) {
             val memory = File(context.filesDir, "m2-last-endpoint")
             val all = Masque2SingBox.targets(masque2, runCatching { memory.readText() }.getOrNull())
             val key = "${masque2.id}:${config.masque2Rev}"
-            if (key != coreTriesFor) { coreTriesFor = key; coreTries = 0 }
-            val target = all[coreTries % all.size]
+            val tries = File(context.filesDir, CORE_TRIES_FILE)
+            val done = Masque2SingBox.triesDone(runCatching { tries.readText() }.getOrNull(), key)
+            val target = all[done % all.size]
             coreTry = target
             coreTarget = target.label()
-            coreTries++
+            coreTryNumber = done + 1
+            runCatching { tries.writeText(Masque2SingBox.saveTries(key, done + 1)) }
             coreConfig = Masque2SingBox.build(
                 masque2, target, identity, plan.corePort, config.effectiveMtu,
                 if (config.powerSaver) BatterySaver.H3_KEEPALIVE_SECS else 20, config.dnsResolvers
@@ -379,7 +386,7 @@ class EngineProcessManager(private val context: Context) {
         }
 
         // Log the NON-secret part of the configuration only (MASQUE-2 gets its account on stdin, never here).
-        if (sbCore) RingLogBuffer.append("[engine] starting ${bin.name} (experimental MASQUE core): $coreTarget, try $coreTries")
+        if (sbCore) RingLogBuffer.append("[engine] starting ${bin.name} (experimental MASQUE core): $coreTarget, try $coreTryNumber")
         else if (m2) RingLogBuffer.append("[engine] starting ${bin.name} " + env.entries.joinToString(" ") { "${it.key}=${it.value}" })
         else RingLogBuffer.append(
             "[engine] starting ${bin.name} " +
@@ -458,6 +465,7 @@ class EngineProcessManager(private val context: Context) {
                     while (isActive) {
                         val line = reader.readLine() ?: break
                         if (ChainReady.isReadyLine(line)) chainReady = true
+                        if (sbCore && !coreProven && Masque2SingBox.isRejectedEdge(line)) coreRejected = true
                         if (TunnelStallTracker.isRelevant(line)) stallTracker.feed(line)
                         if (coreFolder != null) coreFolder.offer(line)
                         else for (out in folder.feed(line)) RingLogBuffer.append(out) // memory only -- see RingLogBuffer
@@ -626,7 +634,7 @@ class EngineProcessManager(private val context: Context) {
             if (chainReady) return null
             if (cancelled()) return "cancelled"
             if (!isRunning) return failureReason() ?: "the engine process exited"
-            if (coreNeedsProof && !coreProven && System.currentTimeMillis() - coreStartedAt >= CORE_PROOF_MS) return coreSilent()
+            if (coreUnproven && (coreRejected || System.currentTimeMillis() - coreStartedAt >= CORE_PROOF_MS)) return coreSilent()
             // A chain can take minutes to start; poll slower the longer it takes instead of 6 times a second throughout.
             try { Thread.sleep(PowerPolicy.readyPollMs(System.currentTimeMillis() - startedAt)) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); return "cancelled" }
         }
@@ -643,7 +651,9 @@ class EngineProcessManager(private val context: Context) {
 
     private fun coreSilent(): String {
         val last = synchronized(tail) { tail.lastOrNull() }?.takeIf { it.isNotBlank() && !it.contains("sing-box", ignoreCase = true) }
-        return "the experimental MASQUE core did not connect in ${CORE_PROOF_MS / 1000}s ($coreTarget). The next try uses another address or protocol" +
+        val what = if (coreRejected) "this address presented a certificate that is not a MASQUE edge key"
+        else "no connection in ${CORE_PROOF_MS / 1000}s"
+        return "the experimental MASQUE core: $what ($coreTarget). The next try uses another address or protocol" +
             (last?.let { " [${it.take(160)}]" } ?: "")
     }
 
@@ -679,7 +689,7 @@ class EngineProcessManager(private val context: Context) {
                 if (e2eProbe(port)) {
                     if (gen != generation) return@launch
                     coreProven = true
-                    coreTries = 0
+                    File(context.filesDir, CORE_TRIES_FILE).delete() // the next connect starts with what worked
                     runCatching { File(context.filesDir, "m2-last-endpoint").writeText(target.remembered()) }
                     if (!hasChain) chainReady = true
                     RingLogBuffer.append("[masque] the experimental core carries traffic (${target.label()})")
@@ -1118,7 +1128,13 @@ class EngineProcessManager(private val context: Context) {
             var seen = false
             for (pid in pids) {
                 val text = try { File("/proc/$pid/stat").readText() } catch (_: IOException) { continue }
-                total += CpuSampler.parseTicks(text) ?: 0L
+                val ticks = CpuSampler.parseTicks(text) ?: 0L
+                // the experimental MASQUE core is the same program as the chain: its working folder tells them apart
+                if (name == "singbox" && runCatching { File("/proc/$pid/cwd").canonicalFile.name }.getOrNull() == "singbox-core") {
+                    out[CpuReport.MASQUE_CORE] = (out[CpuReport.MASQUE_CORE] ?: 0L) + ticks
+                    continue
+                }
+                total += ticks
                 seen = true
             }
             if (seen) out[name] = total

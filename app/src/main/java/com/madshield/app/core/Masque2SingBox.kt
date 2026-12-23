@@ -28,6 +28,21 @@ object Masque2SingBox {
     private const val DEFAULT_DNS_V4 = "1.1.1.1"
     private const val DEFAULT_DNS_V6 = "2606:4700:4700::1111"
 
+    /** The server at this address answered with a certificate that is not one of the pinned ones: waiting longer cannot help. */
+    fun isRejectedEdge(line: String): Boolean = "unrecognized peer certificate" in line
+
+    /**
+     * How many combinations were already tried for [key] (the account and its revision), from the line saved by [saveTries].
+     * It is kept on disk because a disconnect ends the service: without it every connect would start at the first one.
+     */
+    fun triesDone(saved: String?, key: String): Int {
+        val line = saved?.trim().orEmpty()
+        if (line.substringBeforeLast(' ', "") != key) return 0
+        return line.substringAfterLast(' ').toIntOrNull()?.coerceAtLeast(0) ?: 0
+    }
+
+    fun saveTries(key: String, done: Int): String = "$key $done"
+
     fun parseIdentity(output: String): Identity? {
         val line = output.trim().lineSequence().lastOrNull { it.isNotBlank() } ?: return null
         val m = MiniJson.parseObject(line) ?: return null

@@ -269,7 +269,8 @@ class AetherVpnService : VpnService() {
             RingLogBuffer.append("[vpn] engine did not become healthy: ${attempt.reason}")
             lastFailureWasChain = ConnectPolicy.isChainFailure(attempt.reason)
             // Nothing is bridged anyway; do not leave the WireGuard tunnel and a blocked Psiphon spinning through the wait.
-            if (lastFailureWasChain) engine.stop()
+            // The experimental core is stopped too, so that the retry starts it on the next address.
+            if (lastFailureWasChain || engine.coreUnproven) engine.stop()
             if (!baseConfig.killSwitchEnabled) {
                 failStartup(attempt.reason)
                 return
@@ -538,7 +539,7 @@ class AetherVpnService : VpnService() {
                                 is Attempt.Failed -> {
                                     AetherController.setState(ConnectionState.Error(r.reason))
                                     lastFailureWasChain = ConnectPolicy.isChainFailure(r.reason)
-                                    if (lastFailureWasChain) engine.stop()
+                                    if (lastFailureWasChain || engine.coreUnproven) engine.stop()
                                 }
                             }
                             continue
@@ -549,7 +550,7 @@ class AetherVpnService : VpnService() {
                     val stalled = engine.isRunning && engine.tunnelStalled()
                     lastStalled = stalled
                     sup.cheapProbe()
-                    val listenerOk = engine.isRunning && !stalled &&
+                    val listenerOk = engine.isRunning && !stalled && !engine.coreUnproven &&
                         SocksProbe.handshakeOk(
                             TunnelConfig.SOCKS_HOST, engine.probePort,
                             PowerPolicy.HEALTH_CONNECT_TIMEOUT_MS, PowerPolicy.HEALTH_READ_TIMEOUT_MS, engine.probeAuth
@@ -779,7 +780,7 @@ class AetherVpnService : VpnService() {
                             is Attempt.Failed -> {
                                 AetherController.setState(ConnectionState.Error(r.reason))
                                 lastFailureWasChain = ConnectPolicy.isChainFailure(r.reason)
-                                if (lastFailureWasChain) engine.stop()
+                                if (lastFailureWasChain || engine.coreUnproven) engine.stop()
                             }
                         }
                     }

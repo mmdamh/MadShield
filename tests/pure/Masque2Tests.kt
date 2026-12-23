@@ -164,6 +164,30 @@ fun masque2Tests() {
  * from the engine's own test key, used nowhere; the golden files also go through the real `sing-box check` in CI.
  */
 fun masque2SingBoxTests() {
+    // tries survive a disconnect, and belong to one account revision
+    val saved = Masque2SingBox.saveTries("abc:2", 3)
+    check("tries: same account revision continues", Masque2SingBox.triesDone(saved, "abc:2") == 3)
+    check("tries: an edited account starts over", Masque2SingBox.triesDone(saved, "abc:3") == 0)
+    check("tries: nothing or rubbish saved is zero", Masque2SingBox.triesDone(null, "abc:2") == 0 &&
+        Masque2SingBox.triesDone("abc:2 x", "abc:2") == 0 && Masque2SingBox.triesDone("7", "abc:2") == 0)
+    check("a certificate that is not the edge's is recognised", Masque2SingBox.isRejectedEdge(
+        "ERROR[0000] endpoint/masque-client[proxy]: connection closed: HTTP/3 unavailable: CRYPTO_ERROR 0x12a (local): unrecognized peer certificate: sha256 x"))
+    check("other failures are not", !Masque2SingBox.isRejectedEdge("open connection to 1.1.1.1:80: endpoint is not ready yet"))
+
+    // lines about one flow, with their tag, never count as a tunnel failure
+    val flows = listOf(
+        "[singtun] ERROR[0187] [103256371 792ms] connection: report handshake success: go: connection reset by peer",
+        "[singtun] ERROR[0036] [98205357 0ms] router: missing fakeip record, try enable `experimental.cache_file`",
+        "[masque] ERROR[0001] [1148496363 4ms] connection: open connection to 1.1.1.1:80: endpoint is not ready yet"
+    )
+    val s = LogSignals.scan(flows)
+    check("per-flow lines are not counted", s.handshake == 0 && s.tcp == 0)
+    check("a tunnel's own handshake failure still counts",
+        LogSignals.scan(listOf("[masque] ERROR[0001] endpoint/masque-client[proxy]: handshake failed")).handshake == 1)
+    val both = mapOf("singbox" to 0L, CpuReport.MASQUE_CORE to 0L)
+    val byName = CpuReport.byProcess(both, mapOf("singbox" to 100L, CpuReport.MASQUE_CORE to 50L), 10_000L)
+    check("the two sing-box processes are listed apart", byName != null && "singbox " in byName && "masque-core " in byName)
+
     val cert = "-----BEGIN CERTIFICATE-----\nMIIBATCBqKADAgECAhQlwM50aIXj54FuVH1Fz16HnK2kRjAKBggqhkjOPQQDAjAA\nMCAXDTc1MDEwMTAwMDAwMFoYDzQwOTYwMTAxMDAwMDAwWjAAMFkwEwYHKoZIzj0C\nAQYIKoZIzj0DAQcDQgAEFu9cO7EV3A8RycdjUWgmSevP16DtbkHywPxPQYLSI0Gb\nDvL3ltPFBnxcq1TIDvt/T2MvsOiSihNfrThZNQBUGjAKBggqhkjOPQQDAgNIADBF\nAiBLvHyqIRXdGczgaEli3y9m5PYYukE9bWQq7TrWbVZ72AIhAOgUE3Mb3JWbq+sn\nxvURnBXQwpytBiYIDPapiFynbMRT\n-----END CERTIFICATE-----\n"
     val pem = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg+ZV+d7PsNlOFucq5\nZ0D1eZ1SBUd6YsgRRmlI5J7qU9GhRANCAAQW71w7sRXcDxHJx2NRaCZJ68/XoO1u\nQfLA/E9BgtIjQZsO8veW08UGfFyrVMgO+39PYy+w6JKKE1+tOFk1AFQa\n-----END PRIVATE KEY-----\n"
     val pins = listOf("61kbNqsmumF+mDcZGMELzerjdC2252VD+UvlJNzh1VU=", "Kji2myVmlsCaEfvxR0/jkCNjYzqwDdnCl7LeZJty1y4=", "P7sddFLTKziB60tdSEIURba52PUiWVnwM1MtUCY3sEA=")

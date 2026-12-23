@@ -50,9 +50,13 @@ class EngineLogFolder(
 
     companion object {
         // sing-box: LEVEL[seconds] [flow-id duration] connection: ...
-        private val perFlow = Regex("^(ERROR|WARN)\\[\\d+] \\[\\d+ [^\\]]*] connection: ")
+        private val perFlow = Regex("^(ERROR|WARN)\\[\\d+] \\[\\d+ [^\\]]*] (connection|router): ")
+        private val tagged = Regex("^\\[[a-z0-9-]+] ")
 
         /** True for the lines sing-box prints about one single flow. */
         fun isPerFlow(line: String): Boolean = perFlow.containsMatchIn(line)
+
+        /** [isPerFlow] for a line as the log keeps it, with its "[singtun] " tag in front. */
+        fun isPerFlowLogged(line: String): Boolean = isPerFlow(line.replaceFirst(tagged, ""))
     }
 }

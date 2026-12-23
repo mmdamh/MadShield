@@ -1,5 +1,7 @@
 package com.madshield.app.core
 
+import com.madshield.app.util.EngineLogFolder
+
 import java.util.Locale
 
 /**
@@ -50,6 +52,8 @@ data class LogSignals(val dns: Int = 0, val tcp: Int = 0, val handshake: Int = 0
         fun scan(lines: List<String>): LogSignals {
             var dns = 0; var tcp = 0; var hs = 0; var to = 0
             for (raw in lines) {
+                // one app's refused or closed connection says nothing about the tunnel (listed only with the Debug log on)
+                if (EngineLogFolder.isPerFlowLogged(raw)) continue
                 val l = raw.lowercase(Locale.ROOT)
                 val failed = "fail" in l || "error" in l || "refused" in l || "rejected" in l || "denied" in l
                 val timedOut = "timed out" in l || "timeout" in l
