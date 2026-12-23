@@ -1,0 +1,13 @@
+[package]
+name = "edge"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "net", "time"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
+base64 = "0.22"
+bytes = "1"
+[profile.release]
+opt-level = 3

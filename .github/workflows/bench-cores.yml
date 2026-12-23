@@ -1,0 +1,55 @@
+# CPU cost of the two MASQUE cores against a loopback stand-in edge (native/bench). Runs only on bench/** branches.
+name: Bench cores
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["bench/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch sing-box at the pinned commit and patch it as the app's build does
+        run: |
+          set -e
+          pin="$(tr -d '[:space:]' < native/singbox.pin)"
+          mkdir -p native/sing-box
+          git -C native/sing-box init -q
+          git -C native/sing-box fetch -q --depth 1 https://github.com/SagerNet/sing-box "$pin"
+          git -C native/sing-box checkout -q FETCH_HEAD
+          test "$(git -C native/sing-box rev-parse HEAD)" = "$pin"
+          python3 native/singbox-patches/no-netlink/apply.py native/sing-box
+          python3 native/singbox-patches/h2-no-alpn/apply.py native/sing-box
+
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: 1.98.1
+
+      - name: Build sing-box, our core and the stand-in edge
+        run: |
+          set -e
+          (cd native/sing-box && CGO_ENABLED=0 go build -trimpath -o "$GITHUB_WORKSPACE/sb" \
+            -tags "with_utls,with_wireguard,with_quic,badlinkname,tfogo_checklinkname0" \
+            -ldflags "$(cat release/LDFLAGS) -s -w -buildid=" ./cmd/sing-box)
+          (cd native/masque2 && cargo build --release --locked)
+          (cd native/bench/edge && cargo build --release)
+
+      - name: Measure
+        run: |
+          nproc
+          python3 -I native/bench/load.py native/bench/edge/target/release/edge native/masque2/target/release/masque2 ./sb
