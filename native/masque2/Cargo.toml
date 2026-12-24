@@ -6,7 +6,7 @@ description = "Independent WARP MASQUE engine: a SOCKS5 core over CONNECT-IP (qu
 publish = false
 
 [dependencies]
-tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "io-std", "signal"] }
+tokio = { version = "1.52", features = ["rt", "rt-multi-thread", "macros", "net", "time", "sync", "io-util", "io-std", "signal"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }

@@ -76,15 +76,22 @@ fn quic_settings(cfg: &Config, v6: bool) -> quinn::TransportConfig {
     t.keep_alive_interval(Some(Duration::from_secs(keepalive)));
     let idle = Duration::from_secs(keepalive * 2 + 5);
     t.max_idle_timeout(quinn::IdleTimeout::try_from(idle).ok());
+    // `min_mtu` is the size the sender falls back to when it decides that large packets are being swallowed. Its own
+    // default (1200) is below what a tunnel packet needs, and a few bursts of ordinary loss on a mobile network are
+    // enough to set it off: every large packet was then dropped here for the rest of the session.
     if v6 {
         // An IPv6 path may carry no more than 1280 bytes: start inside that and let the path say how much more it takes
-        // (a handful of probes now, one every ten minutes after).
+        // (a handful of probes now, one every ten minutes after). Never below what every IPv6 path carries.
         t.initial_mtu(V6_INITIAL_MTU);
+        t.min_mtu(V6_INITIAL_MTU);
         t.mtu_discovery_config(Some(quinn::MtuDiscoveryConfig::default()));
     } else {
-        // No path-MTU probing on IPv4 (its probes are traffic nobody asked for): the size is fixed from the tunnel MTU.
+        // No path-MTU probing on IPv4 (its probes are traffic nobody asked for): the size is fixed from the tunnel MTU,
+        // and it stays fixed.
+        let size = (cfg.mtu() as u16 + 60).clamp(1300, 1452);
         t.mtu_discovery_config(None);
-        t.initial_mtu((cfg.mtu() as u16 + 60).clamp(1300, 1452));
+        t.initial_mtu(size);
+        t.min_mtu(size);
     }
     t.datagram_receive_buffer_size(Some(DATAGRAM_BUF));
     t.datagram_send_buffer_size(DATAGRAM_BUF);
@@ -395,11 +402,17 @@ fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_stack_tx: mp
             let mut from_stack_rx = from_stack_rx;
             let out_conn = conn.clone();
             let out = tokio::spawn(async move {
+                let mut told = false;
                 while let Some(pkt) = from_stack_rx.recv().await {
                     let Some(max) = out_conn.max_datagram_size() else { break };
                     let d = h3::frame_datagram(qs, &pkt);
                     if d.len() > max {
-                        continue; // too big for this path: dropped, the sender's PMTU logic reacts to the loss
+                        // Too big for this path: dropped. Said once, so a path like this can be seen in the log.
+                        if !told {
+                            told = true;
+                            say!("note: a packet of {} bytes does not fit this path (limit {max}); such packets are dropped", pkt.len());
+                        }
+                        continue;
                     }
                     if out_conn.send_datagram(d).is_err() {
                         break;
@@ -615,6 +628,7 @@ pub async fn run(p: Params, stack_tx: watch::Sender<Option<StackHandle>>, mut ct
 mod tests {
     use super::*;
     use crate::pick::Via;
+    use bytes::Bytes;
 
     fn a(s: &str) -> SocketAddr {
         s.parse().unwrap()
@@ -695,5 +709,98 @@ mod tests {
     #[test]
     fn the_route_check_does_not_panic() {
         let _ = reach();
+    }
+
+    /// A server, and in front of it a relay that loses the client's large packets while `lose` is set.
+    async fn lossy_path(lose: Arc<AtomicBool>) -> (quinn::Endpoint, SocketAddr, [u8; 32]) {
+        use sha2::{Digest, Sha256};
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap().self_signed(&key).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut tls = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.der().clone()], rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into())
+            .unwrap();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
+        let mut sc = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+        let mut t = quinn::TransportConfig::default();
+        t.mtu_discovery_config(None);
+        sc.transport_config(Arc::new(t));
+        let server = quinn::Endpoint::server(sc, a("127.0.0.1:0")).unwrap();
+        let server_addr = server.local_addr().unwrap();
+
+        let front = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let back = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let front_addr = front.local_addr().unwrap();
+        back.connect(server_addr).await.unwrap();
+        tokio::spawn(async move {
+            let mut client = None;
+            let (mut up, mut down) = (vec![0u8; 65536], vec![0u8; 65536]);
+            loop {
+                tokio::select! {
+                    r = front.recv_from(&mut up) => {
+                        let Ok((n, from)) = r else { break };
+                        client = Some(from);
+                        if !(lose.load(Ordering::SeqCst) && n > 1250) {
+                            let _ = back.send(&up[..n]).await;
+                        }
+                    }
+                    r = back.recv(&mut down) => {
+                        let Ok(n) = r else { break };
+                        if let Some(c) = client {
+                            let _ = front.send_to(&down[..n], c).await;
+                        }
+                    }
+                }
+            }
+        });
+        (server, front_addr, Sha256::digest(key.public_key_der()).into())
+    }
+
+    #[tokio::test]
+    async fn bursts_of_loss_do_not_shrink_the_packets_for_the_rest_of_the_session() {
+        let lose = Arc::new(AtomicBool::new(false));
+        let (server, addr, pin) = lossy_path(lose.clone()).await;
+        tokio::spawn(async move {
+            while let Some(incoming) = server.accept().await {
+                tokio::spawn(async move {
+                    if let Ok(c) = incoming.await {
+                        while c.read_datagram().await.is_ok() {}
+                    }
+                });
+            }
+        });
+        let cfg = Config::parse(r#"{"socks":"127.0.0.1:1","private_key":"k","endpoints":["1.1.1.1:443"],"mtu":1280}"#).unwrap();
+        let device = rcgen::KeyPair::generate().unwrap();
+        let tls = crate::ident::client_tls(&device.serialize_der(), vec![pin]).unwrap();
+        let client = client_config(&cfg, tls, false).unwrap();
+        let endpoint = make_endpoint(addr).unwrap();
+        let conn = endpoint.connect_with(client, addr, "localhost").unwrap().await.unwrap();
+
+        // one full tunnel packet: 1280 bytes and the two bytes in front of it
+        let full = Bytes::from(vec![0u8; 1282]);
+        assert!(conn.max_datagram_size().unwrap() >= full.len(), "the path starts wide enough");
+        for _ in 0..8 {
+            lose.store(true, Ordering::SeqCst);
+            for _ in 0..3 {
+                let _ = conn.send_datagram(full.clone());
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            lose.store(false, Ordering::SeqCst);
+            for _ in 0..6 {
+                let _ = conn.send_datagram(Bytes::from_static(&[0u8; 40]));
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        assert!(
+            conn.max_datagram_size().unwrap() >= full.len(),
+            "after the losses only {} bytes fit (black holes counted: {})",
+            conn.max_datagram_size().unwrap(),
+            conn.stats().path.black_holes_detected
+        );
+        conn.close(0u32.into(), b"");
     }
 }

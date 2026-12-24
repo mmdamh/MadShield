@@ -711,13 +711,13 @@ fn has_ready_work(s: &mut NetStack) -> bool {
         if st.established && !st.pending.is_empty() && socket.can_send() {
             return true;
         }
-        if st.established && !st.to_app.is_closed() && st.to_app.capacity() > 0 && socket.can_recv() {
+        if st.established && socket.can_recv() && !st.to_app.is_closed() && st.to_app.capacity() > 0 {
             return true;
         }
     }
     for st in s.udp_conns.values() {
         let socket = s.sockets.get_mut::<udp::Socket>(st.handle);
-        if !st.to_app.is_closed() && st.to_app.capacity() > 0 && socket.can_recv() {
+        if socket.can_recv() && !st.to_app.is_closed() && st.to_app.capacity() > 0 {
             return true;
         }
     }
@@ -864,7 +864,18 @@ fn try_handle_data(s: &mut NetStack, d: DataIn) -> Option<DataIn> {
 
 fn service_tcp(s: &mut NetStack) -> bool {
     let mut backpressured = false;
-    let ids: Vec<usize> = s.tcp_conns.keys().copied().collect();
+    // Nearly every connection has nothing to do on a given turn, and a phone keeps many open: one look settles each,
+    // and only the others are listed.
+    let sockets = &mut s.sockets;
+    let ids: Vec<usize> = s
+        .tcp_conns
+        .iter()
+        .filter(|(_, st)| st.aborted || !is_quiet(sockets, st))
+        .map(|(&id, _)| id)
+        .collect();
+    if ids.is_empty() {
+        return false;
+    }
     let now = std::time::Instant::now();
 
     for id in ids {
@@ -876,12 +887,6 @@ fn service_tcp(s: &mut NetStack) -> bool {
         if s.tcp_conns[&id].aborted {
             s.sockets.remove(handle);
             s.tcp_conns.remove(&id);
-            continue;
-        }
-
-        // Nearly every connection has nothing to do on a given turn, and a phone keeps many
-        // open: one look settles it.
-        if is_quiet(s, id, handle) {
             continue;
         }
 
@@ -1027,10 +1032,7 @@ fn service_tcp(s: &mut NetStack) -> bool {
 }
 
 /// An open connection with nothing waiting in either direction and nobody gone.
-fn is_quiet(s: &mut NetStack, id: usize, handle: SocketHandle) -> bool {
-    let Some(st) = s.tcp_conns.get(&id) else {
-        return false;
-    };
+fn is_quiet(sockets: &mut SocketSet<'static>, st: &TcpState) -> bool {
     if !st.established
         || st.half_closed
         || st.orphaned_at.is_some()
@@ -1039,41 +1041,35 @@ fn is_quiet(s: &mut NetStack, id: usize, handle: SocketHandle) -> bool {
     {
         return false;
     }
-    let socket = s.sockets.get_mut::<tcp::Socket>(handle);
+    let socket = sockets.get_mut::<tcp::Socket>(st.handle);
     socket.state() == tcp::State::Established && !socket.can_recv()
 }
 
 fn service_udp(s: &mut NetStack) -> bool {
     let mut backpressured = false;
-    let ids: Vec<usize> = s.udp_conns.keys().copied().collect();
+    // Every association is looked at on every turn, so an idle one must cost next to nothing: no queue slot is taken
+    // (and given back under a lock) unless a datagram is waiting.
+    let mut gone: Vec<usize> = Vec::new();
 
-    for id in ids {
-        let handle = match s.udp_conns.get(&id) {
-            Some(st) => st.handle,
-            None => continue,
-        };
-
-        let to_app = s.udp_conns[&id].to_app.clone();
+    for (&id, st) in s.udp_conns.iter() {
+        if st.to_app.is_closed() {
+            gone.push(id);
+            continue;
+        }
+        let socket = s.sockets.get_mut::<udp::Socket>(st.handle);
         let mut delivered = 0;
-        let mut app_gone = false;
-
-        while delivered < MAX_RECV_CHUNKS {
-            let permit = match to_app.try_reserve() {
+        while delivered < MAX_RECV_CHUNKS && socket.can_recv() {
+            let permit = match st.to_app.try_reserve() {
                 Ok(permit) => permit,
                 Err(mpsc::error::TrySendError::Full(())) => {
                     backpressured = true;
                     break;
                 }
                 Err(mpsc::error::TrySendError::Closed(())) => {
-                    app_gone = true;
+                    gone.push(id);
                     break;
                 }
             };
-
-            let socket = s.sockets.get_mut::<udp::Socket>(handle);
-            if !socket.can_recv() {
-                break;
-            }
             match socket.recv() {
                 Ok((data, meta)) => {
                     permit.send((endpoint_to_socketaddr(meta.endpoint), data.to_vec()));
@@ -1082,11 +1078,11 @@ fn service_udp(s: &mut NetStack) -> bool {
                 Err(_) => break,
             }
         }
+    }
 
-        if app_gone {
-            if let Some(st) = s.udp_conns.remove(&id) {
-                s.sockets.remove(st.handle);
-            }
+    for id in gone {
+        if let Some(st) = s.udp_conns.remove(&id) {
+            s.sockets.remove(st.handle);
         }
     }
 

@@ -90,7 +90,10 @@ fn main() {
         println!("masque2 {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap_or_else(|e| fail(&format!("runtime: {e}")));
+    // One thread for everything: the work is one stream of small packets passed from task to task, and on two threads
+    // every hand-over woke a sleeping core. Measured on a loopback edge: less CPU at every packet rate, and a higher top
+    // speed than with two.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| fail(&format!("runtime: {e}")));
     rt.block_on(async_main());
 }
 
