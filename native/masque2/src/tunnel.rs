@@ -11,9 +11,9 @@
 
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::{mpsc, watch, Notify};
@@ -45,13 +45,23 @@ const LEAN_AFTER: usize = 10;
 const DEMAND_FLOOR: Duration = Duration::from_secs(30);
 /// How long after large packets were judged lost before their size is tried again.
 const BLACK_HOLE_COOLDOWN: Duration = Duration::from_secs(3);
+/// The longest silence this side tells the edge to put up with. A phone's processor sleeps with the screen off and sends
+/// nothing then, so this must not be the short limit by which a dead line is noticed (that is [`Quiet`]); the edge's
+/// own limit applies, whichever is lower.
+const IDLE_CEILING: Duration = Duration::from_secs(300);
+/// How long each of the two checks after a wake or a network change may take.
+const REVIVE_LIMIT: Duration = Duration::from_secs(4);
+/// An opening this old when the phone wakes has slept through its own limits: it is started again.
+const STALE_ATTEMPT: Duration = Duration::from_secs(10);
 /// QUIC's own floor for the first packets on IPv6, where a path may carry no more than 1280 bytes in total.
 const V6_INITIAL_MTU: u16 = 1232;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Control {
-    /// The network changed: drop the session and connect again right away.
+    /// The network changed: move the connection to a new socket, or connect again right away.
     Rebind,
+    /// The phone woke up: find out at once whether the connection is still there.
+    Wake,
     Quit,
 }
 
@@ -79,8 +89,7 @@ fn quic_settings(cfg: &Config, v6: bool) -> quinn::TransportConfig {
     let keepalive = cfg.keepalive_secs();
     let mut t = quinn::TransportConfig::default();
     t.keep_alive_interval(Some(Duration::from_secs(keepalive)));
-    let idle = Duration::from_secs(keepalive * 2 + 5);
-    t.max_idle_timeout(quinn::IdleTimeout::try_from(idle).ok());
+    t.max_idle_timeout(quinn::IdleTimeout::try_from(IDLE_CEILING).ok());
     // The sender may decide that large packets are being swallowed (a few bursts of ordinary loss on a mobile network
     // are enough) and drop to its floor of 1200 bytes, below what a tunnel packet needs. Path-MTU discovery brings the
     // size back after a short wait. The floor itself stays at its default: the first packets of a connection are padded
@@ -146,6 +155,24 @@ fn make_endpoint(addr: SocketAddr) -> std::io::Result<quinn::Endpoint> {
     quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket(addr)?, Arc::new(quinn::TokioRuntime))
 }
 
+/// Seconds of real time since `mark`, the time the processor slept included (the monotonic clock stops then).
+fn wall_since(mark: SystemTime) -> Duration {
+    mark.elapsed().unwrap_or_default()
+}
+
+/// The control message that cuts an opening short. A wake alone does not (a screen that comes on while connecting must
+/// not start it over), unless the attempt is old enough to have slept through.
+async fn interrupted(ctl: &mut mpsc::Receiver<Control>, began: SystemTime) -> End {
+    loop {
+        match ctl.recv().await {
+            Some(Control::Rebind) => return End::Retry,
+            Some(Control::Wake) if wall_since(began) > STALE_ATTEMPT => return End::Retry,
+            Some(Control::Wake) => {}
+            _ => return End::Quit,
+        }
+    }
+}
+
 /// Runs `fut` with a time limit, and gives up early when the app sends a control message.
 async fn guard<T>(
     ctl: &mut mpsc::Receiver<Control>,
@@ -159,7 +186,7 @@ async fn guard<T>(
             Ok(Err(e)) => Err(End::Failed(format!("{what}: {e}"))),
             Err(_) => Err(End::Failed(format!("{what}: timed out"))),
         },
-        c = ctl.recv() => Err(match c { Some(Control::Rebind) => End::Retry, _ => End::Quit }),
+        end = interrupted(ctl, SystemTime::now()) => Err(end),
     }
 }
 
@@ -328,6 +355,7 @@ async fn race(p: &Arc<Params>, roster: Roster, ctl: &mut mpsc::Receiver<Control>
         drivers.spawn(drive_h2(p.clone(), roster.h2, roster.h2_start));
     }
     let mut failures: Vec<Failure> = Vec::new();
+    let began = SystemTime::now();
     loop {
         tokio::select! {
             joined = drivers.join_next() => match joined {
@@ -336,7 +364,7 @@ async fn race(p: &Arc<Params>, roster: Roster, ctl: &mut mpsc::Receiver<Control>
                 Some(Ok(Err(mut f))) => failures.append(&mut f),
                 Some(Err(_)) => {}
             },
-            c = ctl.recv() => return Err(match c { Some(Control::Rebind) => End::Retry, _ => End::Quit }),
+            end = interrupted(ctl, began) => return Err(end),
         }
     }
 }
@@ -424,7 +452,13 @@ impl Running {
     }
 }
 
-pub(crate) fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_stack_tx: mpsc::Sender<Vec<u8>>, keepalive: Duration) -> Running {
+pub(crate) fn start(
+    opened: Opened,
+    from_stack_rx: mpsc::Receiver<Vec<u8>>,
+    to_stack_tx: mpsc::Sender<Vec<u8>>,
+    keepalive: Duration,
+    quiet: Arc<Quiet>,
+) -> Running {
     let (why_tx, why) = mpsc::unbounded_channel::<String>();
     match opened {
         Opened::H3 { endpoint, conn, req } => {
@@ -435,6 +469,7 @@ pub(crate) fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_s
             let out = tokio::spawn(async move {
                 let mut told = false;
                 while let Some(pkt) = from_stack_rx.recv().await {
+                    quiet.on_send();
                     let Some(max) = out_conn.max_datagram_size() else { break };
                     let d = h3::frame_datagram(qs, &pkt);
                     if d.len() > max {
@@ -453,12 +488,17 @@ pub(crate) fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_s
             let in_conn = conn.clone();
             let tx = why_tx.clone();
             let inn = tokio::spawn(async move {
-                while let Ok(d) = in_conn.read_datagram().await {
-                    if let Some(pkt) = h3::parse_datagram(qs, &d) {
-                        let _ = to_stack_tx.try_send(pkt.to_vec()); // a full queue drops, like a congested link would
+                let why = loop {
+                    match in_conn.read_datagram().await {
+                        Ok(d) => {
+                            if let Some(pkt) = h3::parse_datagram(qs, &d) {
+                                let _ = to_stack_tx.try_send(pkt.to_vec()); // a full queue drops, like a congested link would
+                            }
+                        }
+                        Err(e) => break e,
                     }
-                }
-                let _ = tx.send("datagram reader ended".to_string());
+                };
+                let _ = tx.send(format!("connection closed: {why}"));
             });
             let drain = tokio::spawn(h3::drain(request_recv));
             let closed_conn = conn.clone();
@@ -498,6 +538,65 @@ pub(crate) fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_s
     }
 }
 
+/// Watches for a line that has stopped answering, counted in time this processor was awake, and notices the first packet
+/// after it slept. The keepalive makes a healthy connection receive something in every stretch of that length.
+pub(crate) struct Quiet {
+    /// Longer than this between two looks (by the wall clock) means the processor slept.
+    nap: Duration,
+    /// When the connection was last looked at, in seconds since 1970.
+    looked: AtomicU64,
+    /// Told when a packet is about to go out after such a sleep.
+    pub(crate) doubt: Notify,
+}
+
+impl Quiet {
+    pub(crate) fn new(keepalive: Duration) -> Arc<Quiet> {
+        let q = Quiet { nap: keepalive * 2 + Duration::from_secs(5), looked: AtomicU64::new(0), doubt: Notify::new() };
+        q.look();
+        Arc::new(q)
+    }
+
+    fn now() -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    }
+
+    fn look(&self) {
+        self.looked.store(Self::now(), Ordering::Relaxed);
+    }
+
+    /// One load and one clock read per packet; no timer.
+    fn on_send(&self) {
+        let now = Self::now();
+        if now.saturating_sub(self.looked.load(Ordering::Relaxed)) > self.nap.as_secs() {
+            self.looked.store(now, Ordering::Relaxed);
+            self.doubt.notify_one();
+        }
+    }
+}
+
+/// After a wake or a network change: is the connection still there? After a wake it is first tried as it is. Then, for
+/// HTTP/3, from a new socket (the old network, or its address mapping, may be gone): QUIC carries the connection over
+/// without a new handshake.
+async fn revive<F: Future<Output = bool>>(
+    network_changed: bool,
+    endpoint: Option<&quinn::Endpoint>,
+    edge: SocketAddr,
+    probe: impl Fn() -> F,
+) -> Result<(), String> {
+    let answers = || async { tokio::time::timeout(REVIVE_LIMIT, probe()).await.unwrap_or(false) };
+    let why = if network_changed { "the network changed" } else { "the phone woke up" };
+    if !network_changed && answers().await {
+        return Ok(());
+    }
+    if let Some(endpoint) = endpoint {
+        if udp_socket(edge).and_then(|s| endpoint.rebind(s)).is_ok() && answers().await {
+            say!("note: {why}; the connection was carried over to a new socket");
+            return Ok(());
+        }
+    }
+    Err(format!("{why} and the connection did not answer"))
+}
+
 impl Opened {
     fn via(&self) -> Via {
         match self {
@@ -510,10 +609,10 @@ impl Opened {
 async fn session(p: &Params, won: Won, stack_tx: &watch::Sender<Option<StackHandle>>, ctl: &mut mpsc::Receiver<Control>) -> End {
     let Won { cand, opened, boot } = won;
     let via = opened.via();
-    // kept for the move: `start` takes the connection's parts over
-    let endpoint = match &opened {
-        Opened::H3 { endpoint, .. } if boot.is_some() => Some(endpoint.clone()),
-        _ => None,
+    // kept for moving the connection to another socket: `start` takes its parts over
+    let (endpoint, conn) = match &opened {
+        Opened::H3 { endpoint, conn, .. } => (Some(endpoint.clone()), Some(conn.clone())),
+        _ => (None, None),
     };
     // The inner MTU: what the user set, or less when the first QUIC packets cannot carry it (stream id and context id
     // take two bytes of every datagram).
@@ -532,7 +631,9 @@ async fn session(p: &Params, won: Won, stack_tx: &watch::Sender<Option<StackHand
         Ok(s) => s,
         Err(e) => return End::Failed(format!("netstack: {e}")),
     };
-    let mut running = start(opened, from_stack_rx, to_stack_tx, Duration::from_secs(p.cfg.keepalive_secs()));
+    let keepalive = Duration::from_secs(p.cfg.keepalive_secs());
+    let quiet = Quiet::new(keepalive);
+    let mut running = start(opened, from_stack_rx, to_stack_tx, keepalive, quiet.clone());
 
     // up only when a real answer comes back through the tunnel
     let probe = || {
@@ -547,7 +648,7 @@ async fn session(p: &Params, won: Won, stack_tx: &watch::Sender<Option<StackHand
 
     // "Handshake from abroad": the edge has seen the request and answered over the other route; from here on the same
     // connection runs on this line, and it has to prove that too before anyone is told the tunnel is up.
-    if let (Some(endpoint), Some(boot)) = (endpoint, boot) {
+    if let (Some(endpoint), Some(boot)) = (&endpoint, boot) {
         let moved = udp_socket(cand.addr).and_then(|s| endpoint.rebind(s));
         if let Err(e) = moved {
             running.stop();
@@ -562,20 +663,55 @@ async fn session(p: &Params, won: Won, stack_tx: &watch::Sender<Option<StackHand
     }
 
     let started = Instant::now();
-    let _ = stack_tx.send(Some(stack));
+    let _ = stack_tx.send(Some(stack.clone()));
     say!("state=up endpoint={} via={} sni={} mtu={mtu}", cand.addr, via.name(), cand.sni);
     save_last_good(&p.cfg, &LastGood { via, addr: cand.addr, sni: cand.sni.clone() });
 
-    let reason = tokio::select! {
-        r = running.why.recv() => r.unwrap_or_else(|| "the tunnel ended".to_string()),
-        c = ctl.recv() => match c {
-            Some(Control::Rebind) => "network changed".to_string(),
-            _ => {
-                let _ = stack_tx.send(None);
-                running.stop();
-                return End::Quit;
+    let alive = || {
+        let (stack, servers) = (stack.clone(), p.dns.clone());
+        async move { dns::tunnel_works(&stack, &servers).await }
+    };
+    // a look every keepalive (which wakes the engine anyway); two in a row with nothing received and the line is dead
+    let every = keepalive + Duration::from_secs(1);
+    let mut looks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    looks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let received = || conn.as_ref().map(|c| c.stats().udp_rx.datagrams);
+    let (mut last_rx, mut silent) = (received(), 0u32);
+
+    let reason = loop {
+        // a change of network, a wake, or the first packet after the processor slept
+        let network_changed = tokio::select! {
+            r = running.why.recv() => break r.unwrap_or_else(|| "the tunnel ended".to_string()),
+            _ = looks.tick(), if conn.is_some() => {
+                quiet.look();
+                let rx = received();
+                silent = if rx == last_rx { silent + 1 } else { 0 };
+                last_rx = rx;
+                if silent >= 2 {
+                    break "the line went silent".to_string();
+                }
+                continue;
             }
-        },
+            _ = quiet.doubt.notified() => false,
+            c = ctl.recv() => match c {
+                Some(Control::Rebind) => true,
+                Some(Control::Wake) => false,
+                _ => {
+                    let _ = stack_tx.send(None);
+                    running.stop();
+                    return End::Quit;
+                }
+            },
+        };
+        let checked = tokio::select! {
+            r = revive(network_changed, endpoint.as_ref(), cand.addr, &alive) => r,
+            r = running.why.recv() => Err(r.unwrap_or_else(|| "the tunnel ended".to_string())),
+        };
+        if let Err(why) = checked {
+            break why;
+        }
+        quiet.look();
+        (last_rx, silent) = (received(), 0);
     };
     let _ = stack_tx.send(None);
     running.stop();
@@ -592,7 +728,7 @@ async fn pause(whole: Duration, floor: Duration, failed: &mut usize, ctl: &mut m
     tokio::select! {
         _ = tokio::time::sleep(whole) => true,
         _ = demand => true,
-        c = ctl.recv() => match c { Some(Control::Rebind) => { *failed = 0; true } _ => false },
+        c = ctl.recv() => match c { Some(Control::Rebind | Control::Wake) => { *failed = 0; true } _ => false },
     }
 }
 
@@ -641,7 +777,7 @@ pub async fn run(p: Params, stack_tx: watch::Sender<Option<StackHandle>>, mut ct
         let opening = match &p.door {
             Some(door) => tokio::select! {
                 r = handoff::round(&p, door, failed, reach().v6) => r.map_err(End::Failed),
-                c = ctl.recv() => Err(match c { Some(Control::Rebind) => End::Retry, _ => End::Quit }),
+                end = interrupted(&mut ctl, SystemTime::now()) => Err(end),
             },
             None => {
                 let (h3n, h2n) = roster.count();

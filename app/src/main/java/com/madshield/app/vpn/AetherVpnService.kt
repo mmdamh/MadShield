@@ -150,6 +150,8 @@ class AetherVpnService : VpnService() {
         InsightHub.flushUsage = { sampleUsage(true) }
         // Screen on/off are the natural moments to add up usage (off: about to sleep, so write the file now).
         scope.launch { screen.screenOn.collect { on -> sampleUsage(!on) } }
+        // The processor slept while the screen was off: the engine checks its connection the moment the screen comes on.
+        scope.launch(Dispatchers.IO) { screen.screenOn.collect { on -> if (on) engine.nudge(Masque2.WAKE) } }
         // UDP Support is applied live when a front runs (see EngineProcessManager.applyUdpEnabled); otherwise at the next connection.
         scope.launch { settingsStore.configFlow.map { it.udpEffective }.distinctUntilChanged().collect { engine.applyUdpEnabled(it) } }
         // Foxy: Block <-> Direct for the ports Mozilla does not carry is applied at once, without a reconnect.
@@ -804,7 +806,7 @@ class AetherVpnService : VpnService() {
         if (!engine.isRunning) return
         sup.onNetworkChanged()
         FxTransportOverride.set(null) // the detour was about the old network
-        scope.launch(Dispatchers.IO) { engine.networkChanged(true) }
+        scope.launch(Dispatchers.IO) { engine.networkChanged(true); engine.nudge(Masque2.REBIND) }
     }
 
     // --------------------------------------------------------------- teardown

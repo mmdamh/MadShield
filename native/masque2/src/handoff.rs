@@ -303,7 +303,7 @@ fn carrier(p: &Params, link: h2::H2Link) -> Result<Carrier, String> {
     let (from_stack_tx, from_stack_rx) = mpsc::channel::<Vec<u8>>(CHANNEL);
     let stack = netstack::spawn(&p.cfg.addr4, &p.cfg.addr6, CARRIER_MTU, to_stack_rx, from_stack_tx).map_err(|e| format!("netstack: {e}"))?;
     let keepalive = Duration::from_secs(p.cfg.keepalive_secs());
-    let running = tunnel::start(Opened::H2(link), from_stack_rx, to_stack_tx, keepalive);
+    let running = tunnel::start(Opened::H2(link), from_stack_rx, to_stack_tx, keepalive, tunnel::Quiet::new(keepalive));
     Ok(Carrier { running: Some(running), stack })
 }
 

@@ -2,7 +2,7 @@
 //! cores, so the app's routing front, DoH and chain sit in front of it unchanged) and carries everything over one
 //! CONNECT-IP tunnel.
 //!
-//! Settings arrive as one JSON line on stdin; later lines are commands ("rebind", "quit"). The process ends when
+//! Settings arrive as one JSON line on stdin; later lines are commands ("rebind", "wake", "quit"). The process ends when
 //! stdin does. `--import-aether <file>` prints the pieces of an existing identity file as JSON and exits;
 //! `--identity` reads one settings line from stdin and prints the device certificate, key and pinned hashes.
 //! `--relay` offers only the handshake route on a local UDP port, for the experimental core (see `handoff::relay`).
@@ -141,6 +141,9 @@ async fn async_main(relay: bool) {
             match line.trim() {
                 "rebind" => {
                     let _ = ctl_tx.send(tunnel::Control::Rebind).await;
+                }
+                "wake" => {
+                    let _ = ctl_tx.send(tunnel::Control::Wake).await;
                 }
                 "quit" => break,
                 _ => {}

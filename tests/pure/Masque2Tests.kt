@@ -253,4 +253,7 @@ fun masque2SingBoxTests() {
         if (System.getenv("UPDATE_GOLDEN") == "1") f.writeText(text)
         check("golden: $name matches the builder", f.isFile && f.readText() == text)
     }
+    val commands = java.io.File(root, "native/masque2/src/main.rs").readText()
+    check("masque2: the commands the app sends are ones the engine reads",
+        listOf(Masque2.WAKE, Masque2.REBIND).all { commands.contains("\"$it\" =>") })
 }

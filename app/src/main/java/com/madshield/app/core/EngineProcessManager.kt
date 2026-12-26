@@ -71,6 +71,8 @@ class EngineProcessManager(private val context: Context) {
         private const val HELPER_START_MS = 5_000L
         private const val CANCELLED = "\u0000cancelled"
         private const val E2E_EVERY_MS = 90_000L
+        /** How long after [nudge] the chain's end-to-end check waits (the engine takes at most two checks of 4 s). */
+        private const val NUDGE_SETTLE_MS = 10_000L
         /** The pause of the "wait a moment and probe again" recovery step. */
         private const val REPROBE_WAIT_MS = 1_500L
         /** Result of the integrity check of this process; null until the first engine start. */
@@ -163,6 +165,8 @@ class EngineProcessManager(private val context: Context) {
         get() = swapInProgress || android.os.SystemClock.elapsedRealtime() - swapEndedAt < 4_000L
     private var e2eFailures = 0
     private var nextE2eAt = 0L
+    /** The stdin of a running MASQUE-2 engine, which takes one command per line after the settings. */
+    @Volatile private var m2Commands: java.io.OutputStream? = null
     @Volatile private var e2eOk = true
 
     /** A custom chain is in use for the running engine. */
@@ -445,6 +449,7 @@ class EngineProcessManager(private val context: Context) {
             try {
                 p.outputStream.write((line + "\n").toByteArray(Charsets.UTF_8))
                 p.outputStream.flush()
+                m2Commands = p.outputStream
             } catch (t: Throwable) { p.destroy(); stopHelper(); throw IllegalStateException("Could not hand the account to the MASQUE-2 engine: ${t.message}") }
         } else {
             runCatching { p.outputStream.close() } // closed stdin => EOF, never a blocked prompt
@@ -1335,7 +1340,26 @@ class EngineProcessManager(private val context: Context) {
     /** Bytes by route so far in this engine run, or null when no front runs. */
     fun routeTotals(): RouteTotals? = front?.routeTotals()
 
+    /**
+     * Tells a running MASQUE-2 engine that the phone woke ([Masque2.WAKE]) or the network changed ([Masque2.REBIND]), so it
+     * checks its connection now and does not wait for it to time out. Nothing happens with any other engine. Call off the
+     * main thread.
+     */
+    fun nudge(command: String) {
+        val pipe = m2Commands ?: return
+        // a chain's end-to-end check waits a moment: the engine may be carrying the connection over right now
+        e2eFailures = 0
+        nextE2eAt = maxOf(nextE2eAt, android.os.SystemClock.elapsedRealtime() + NUDGE_SETTLE_MS)
+        try {
+            synchronized(pipe) {
+                pipe.write((command + "\n").toByteArray(Charsets.UTF_8))
+                pipe.flush()
+            }
+        } catch (_: IOException) { /* the engine is gone; the health loop sees that */ }
+    }
+
     fun stop() {
+        m2Commands = null
         pumpJob?.cancel()
         pumpJob = null
         coreProofJob?.cancel()

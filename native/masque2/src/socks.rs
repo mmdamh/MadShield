@@ -8,13 +8,12 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{watch, Notify};
+use tokio::sync::{mpsc, watch, Notify};
 
 use crate::dns;
-use crate::netstack::StackHandle;
+use crate::netstack::{self, StackHandle};
 
 const REP_OK: u8 = 0x00;
-const REP_FAILURE: u8 = 0x01;
 const REP_NET_UNREACHABLE: u8 = 0x03;
 const REP_HOST_UNREACHABLE: u8 = 0x04;
 const REP_REFUSED: u8 = 0x05;
@@ -24,6 +23,8 @@ const REP_ADDR_UNSUPPORTED: u8 = 0x08;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(35);
 const FIN_GRACE: Duration = Duration::from_secs(30);
+/// How long a new connection waits for a tunnel that is down before it is refused: a reconnect is usually shorter.
+const TUNNEL_WAIT: Duration = Duration::from_secs(8);
 
 #[derive(Clone)]
 pub struct Shared {
@@ -131,6 +132,20 @@ async fn handle(mut s: TcpStream, sh: Shared) -> io::Result<()> {
     }
 }
 
+/// The tunnel's stack, at once or as soon as it is back; None when it does not come back in time.
+async fn stack_soon(sh: &Shared, limit: Duration) -> Option<StackHandle> {
+    let mut stack = sh.stack.clone();
+    if let Some(s) = stack.borrow().clone() {
+        return Some(s);
+    }
+    sh.wanted.notify_one();
+    let back = match tokio::time::timeout(limit, stack.wait_for(Option::is_some)).await {
+        Ok(Ok(found)) => found.clone(),
+        _ => None,
+    };
+    back
+}
+
 async fn address_of(stack: &StackHandle, sh: &Shared, target: &Target) -> Option<SocketAddr> {
     match target {
         Target::Ip(a) => Some(*a),
@@ -139,8 +154,7 @@ async fn address_of(stack: &StackHandle, sh: &Shared, target: &Target) -> Option
 }
 
 async fn connect(mut s: TcpStream, sh: Shared, target: Target) -> io::Result<()> {
-    let Some(stack) = sh.stack.borrow().clone() else {
-        sh.wanted.notify_one();
+    let Some(stack) = stack_soon(&sh, TUNNEL_WAIT).await else {
         return reply(&mut s, REP_NET_UNREACHABLE, zero()).await;
     };
     let Some(addr) = address_of(&stack, &sh, &target).await else {
@@ -223,35 +237,66 @@ fn parse_udp(p: &[u8]) -> Option<(Target, usize)> {
     }
 }
 
+/// One UDP association's place on the current tunnel.
+struct Flow {
+    stack: StackHandle,
+    send: netstack::UdpSender,
+    recv: mpsc::Receiver<(SocketAddr, Vec<u8>)>,
+}
+
+/// The association's place on the tunnel that is up now, if one is.
+async fn flow_on(tunnel: &mut watch::Receiver<Option<StackHandle>>) -> Option<Flow> {
+    let stack = tunnel.borrow_and_update().clone()?;
+    let (send, recv) = stack.open_udp().await.ok()?.into_split();
+    Some(Flow { stack, send, recv })
+}
+
+async fn next_from(flow: &mut Option<Flow>) -> Option<(SocketAddr, Vec<u8>)> {
+    match flow {
+        Some(f) => f.recv.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The association lives as long as the program's control connection, not as long as one tunnel: after a reconnect it
+/// carries on over the new one. Datagrams that arrive while there is no tunnel are dropped, as on any broken line.
 async fn associate(mut s: TcpStream, sh: Shared) -> io::Result<()> {
-    let Some(stack) = sh.stack.borrow().clone() else {
-        sh.wanted.notify_one();
-        return reply(&mut s, REP_NET_UNREACHABLE, zero()).await;
-    };
     let sock = UdpSocket::bind("127.0.0.1:0").await?;
-    let Ok(udp) = stack.open_udp().await else {
-        return reply(&mut s, REP_FAILURE, zero()).await;
-    };
     reply(&mut s, REP_OK, sock.local_addr()?).await?;
-    let (sender, mut from_stack) = udp.into_split();
+    let mut tunnel = sh.stack.clone();
+    let mut flow = flow_on(&mut tunnel).await;
     let mut client: Option<SocketAddr> = None;
     let mut buf = vec![0u8; 65_536];
     let mut ctl = [0u8; 1];
     loop {
         tokio::select! {
+            // only while there is no tunnel: with one, its end is what `next_from` reports
+            changed = tunnel.changed(), if flow.is_none() => {
+                if changed.is_err() {
+                    break; // the engine is ending
+                }
+                flow = flow_on(&mut tunnel).await;
+            }
             r = sock.recv_from(&mut buf) => {
                 let Ok((n, from)) = r else { break };
                 if *client.get_or_insert(from) != from {
                     continue; // only the first sender is ours
                 }
                 let Some((target, off)) = parse_udp(&buf[..n]) else { continue };
-                let Some(addr) = address_of(&stack, &sh, &target).await else { continue };
-                if sender.send_to(addr, buf[off..n].to_vec()).await.is_err() {
-                    break;
+                let Some(f) = &flow else {
+                    sh.wanted.notify_one();
+                    continue;
+                };
+                let Some(addr) = address_of(&f.stack, &sh, &target).await else { continue };
+                if f.send.send_to(addr, buf[off..n].to_vec()).await.is_err() {
+                    flow = None; // that tunnel is gone; the next one is announced
                 }
             }
-            m = from_stack.recv() => {
-                let Some((src, data)) = m else { break };
+            m = next_from(&mut flow) => {
+                let Some((src, data)) = m else {
+                    flow = None;
+                    continue;
+                };
                 if let Some(c) = client {
                     let mut out = udp_header(src);
                     out.extend_from_slice(&data);
@@ -279,6 +324,23 @@ mod tests {
             p.extend_from_slice(b"hi");
             assert_eq!(parse_udp(&p), Some((Target::Ip(addr), off)));
         }
+    }
+
+    #[tokio::test]
+    async fn a_connection_waits_for_a_tunnel_that_is_on_its_way_back() {
+        let (tx, rx) = watch::channel(None);
+        let sh = Shared { stack: rx, wanted: Default::default(), dns: Vec::new(), udp: false };
+        assert!(stack_soon(&sh, Duration::from_millis(100)).await.is_none(), "it does not wait for ever");
+        sh.wanted.notified().await; // and the connector was told that somebody waits
+        let (_to_tx, to_rx) = mpsc::channel(8);
+        let (from_tx, _from_rx) = mpsc::channel(8);
+        let stack = netstack::spawn("172.16.0.2", "fd00::2", 1280, to_rx, from_tx).unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let _ = tx.send(Some(stack));
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        });
+        assert!(stack_soon(&sh, Duration::from_secs(5)).await.is_some());
     }
 
     #[test]

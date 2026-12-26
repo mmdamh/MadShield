@@ -53,6 +53,9 @@ sealed interface Masque2Add {
 object Masque2 {
     const val MAX_ACCOUNTS = 8
     const val MAX_NAME = 32
+    /** The engine's commands (one line on its stdin): the phone woke, the network changed. */
+    const val WAKE = "wake"
+    const val REBIND = "rebind"
     const val MIN_MTU = 1280
     const val MAX_MTU = 1400
     /** The two addresses the edge answers on; used after the account's own list, so a stale one never leaves nothing to try. */

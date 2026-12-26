@@ -12,6 +12,8 @@ use super::*;
 use crate::config::Config;
 use crate::{dns, ident};
 
+mod revive;
+
 fn a(s: &str) -> SocketAddr {
     s.parse().unwrap()
 }
@@ -58,6 +60,8 @@ struct Seen {
     tunnels: AtomicUsize,
     tunnels_ended: AtomicUsize,
     proxy_targets: Mutex<Vec<String>>,
+    /// The HTTP/3 connections the edge holds, so a test can make it drop them.
+    conns: Mutex<Vec<quinn::Connection>>,
 }
 
 fn checksum(parts: &[&[u8]]) -> u16 {
@@ -129,6 +133,7 @@ fn quic_edge(tls: rustls::ServerConfig, seen: Arc<Seen>) -> SocketAddr {
             let seen = seen.clone();
             tokio::spawn(async move {
                 let Ok(conn) = incoming.await else { return };
+                seen.conns.lock().unwrap().push(conn.clone());
                 let Ok(mut control) = conn.open_uni().await else { return };
                 let _ = control.write_all(&[0x00, 0x04, 0x04, 0x08, 0x01, 0x33, 0x01]).await;
                 let Ok((mut send, mut recv)) = conn.accept_bi().await else { return };
