@@ -128,7 +128,7 @@ fn quic_settings(cfg: &Config, v6: bool) -> quinn::TransportConfig {
 }
 
 /// A UDP socket on this line, for an edge of `addr`'s family.
-fn udp_socket(addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+pub(crate) fn udp_socket(addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     let (domain, bind): (Domain, SocketAddr) = if addr.is_ipv4() {
         (Domain::IPV4, "0.0.0.0:0".parse().unwrap())
     } else {

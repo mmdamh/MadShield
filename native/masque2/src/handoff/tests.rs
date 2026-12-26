@@ -12,6 +12,7 @@ use super::*;
 use crate::config::Config;
 use crate::{dns, ident};
 
+mod download;
 mod revive;
 
 fn a(s: &str) -> SocketAddr {
@@ -96,6 +97,27 @@ fn udp_packet(src: ([u8; 4], u16), dst: ([u8; 4], u16), payload: &[u8]) -> Vec<u
     p
 }
 
+const BURST_PORT: u16 = 7777;
+const BURST: u32 = 400;
+
+/// What the far end sends back to a datagram for [`BURST_PORT`]: many numbered packets of a tunnel's full size or so.
+fn burst_for(pkt: &[u8]) -> Option<Vec<Vec<u8>>> {
+    if pkt.len() < 28 || pkt[0] != 0x45 || pkt[9] != 17 || u16::from_be_bytes([pkt[22], pkt[23]]) != BURST_PORT {
+        return None;
+    }
+    let src = (pkt[16..20].try_into().unwrap(), BURST_PORT);
+    let dst = (pkt[12..16].try_into().unwrap(), u16::from_be_bytes([pkt[20], pkt[21]]));
+    Some(
+        (0..BURST)
+            .map(|n| {
+                let mut payload = vec![0u8; 1000];
+                payload[..4].copy_from_slice(&n.to_be_bytes());
+                udp_packet(src, dst, &payload)
+            })
+            .collect(),
+    )
+}
+
 /// The answer an edge's tunnel gives to a DNS query that came in as an IP packet.
 fn dns_answer(pkt: &[u8]) -> Option<Vec<u8>> {
     if pkt.len() < 40 || pkt[0] != 0x45 || pkt[9] != 17 || u16::from_be_bytes([pkt[22], pkt[23]]) != 53 {
@@ -149,6 +171,19 @@ fn quic_edge(tls: rustls::ServerConfig, seen: Arc<Seen>) -> SocketAddr {
                         }
                     }
                     // quarter stream id and context id, one byte each for the first request
+                    if let Some(burst) = d.get(2..).and_then(burst_for) {
+                        let (conn, head) = (conn.clone(), d[..2].to_vec());
+                        tokio::spawn(async move {
+                            // many packets at once, as a download arrives
+                            for some in burst.chunks(20) {
+                                for pkt in some {
+                                    let _ = conn.send_datagram(Bytes::from([head.as_slice(), pkt].concat()));
+                                }
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
+                        });
+                        continue;
+                    }
                     let Some(answer) = d.get(2..).and_then(dns_answer) else { continue };
                     let mut out = d[..2].to_vec();
                     out.extend_from_slice(&answer);

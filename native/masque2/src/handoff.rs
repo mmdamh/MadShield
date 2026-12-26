@@ -377,6 +377,17 @@ async fn first_hop(p: &Arc<Params>, edges: &[SocketAddr], sni: &str) -> Result<C
 struct TunnelSocket {
     send: netstack::UdpSender,
     recv: Mutex<mpsc::Receiver<(SocketAddr, Vec<u8>)>>,
+    /// How many datagrams one read may bring on the socket the connection moves to; see [`receive_segments_of_this_line`].
+    receive_segments: usize,
+}
+
+/// quinn sizes its receive buffers once, from the socket an endpoint is born with. A socket of this line may hand over
+/// many datagrams in one piece (the kernel joins them under load), so the buffers have to be that large from the start:
+/// with room for one datagram, all but the first of every piece is lost as soon as a download gets going.
+fn receive_segments_of_this_line(edge: SocketAddr) -> Result<usize, String> {
+    let socket = tunnel::udp_socket(edge).map_err(|e| format!("udp socket: {e}"))?;
+    let wrapped = quinn::Runtime::wrap_udp_socket(&quinn::TokioRuntime, socket).map_err(|e| format!("udp socket: {e}"))?;
+    Ok(wrapped.max_receive_segments())
 }
 
 impl std::fmt::Debug for TunnelSocket {
@@ -419,6 +430,10 @@ impl quinn::AsyncUdpSocket for TunnelSocket {
             // The carrier is gone. An error here would end quinn's whole endpoint; silence lets the connection time out.
             Poll::Ready(None) | Poll::Pending => Poll::Pending,
         }
+    }
+
+    fn max_receive_segments(&self) -> usize {
+        self.receive_segments
     }
 
     // Nothing here is cut into fragments, and saying so keeps path-MTU discovery available after the move.
@@ -494,7 +509,8 @@ async fn open(p: &Arc<Params>, door: &Door, hop: Hop, edge: SocketAddr, sni: &st
 async fn attempt(p: &Arc<Params>, door: &Door, plan: Plan) -> Result<Won, String> {
     let Plan { hop, edge, gateway, sni } = plan;
     let Route { send, recv, keep } = open(p, door, hop, edge, &sni).await?;
-    let socket = Arc::new(TunnelSocket { send, recv: Mutex::new(recv) });
+    let receive_segments = receive_segments_of_this_line(gateway)?;
+    let socket = Arc::new(TunnelSocket { send, recv: Mutex::new(recv), receive_segments });
     let endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime))
         .map_err(|e| format!("quic socket: {e}"))?;
     let connecting = endpoint.connect_with(p.quic_for(&gateway), gateway, &sni).map_err(|e| format!("connect: {e}"))?;
