@@ -69,8 +69,11 @@ object Masque2SingBox {
     /**
      * Every combination to try, best first: what worked last time, then the account's addresses in order, both
      * transports per address (unless the account fixes one), and then the same again under the next server name.
+     * With a [handshake] from abroad only HTTP/3 over IPv4 can move to this line; the list is empty when the account
+     * allows neither.
      */
-    fun targets(a: Masque2Account, remembered: String?): List<Target> {
+    fun targets(a: Masque2Account, remembered: String?, handshake: Boolean = false): List<Target> {
+        fun movable(t: Target) = !handshake || (!t.h2 && !Masque2.isIpv6Endpoint(t.endpoint))
         val allowed = Masque2.endpointsFor(a)
         val mode = Masque2.cleanIpMode(a.ipMode)
         val transport = Masque2.cleanTransport(a.transport)
@@ -90,7 +93,7 @@ object Masque2SingBox {
         val endpoints = (listOfNotNull(last?.endpoint) + allowed).distinct()
         val all = names.flatMap { sni -> endpoints.flatMap { e -> transports.map { Target(it, e, sni) } } }
         val first = last?.let { Target(it.h2, it.endpoint, names.first()) }
-        return (listOfNotNull(first) + all).distinct()
+        return (listOfNotNull(first) + all).distinct().filter(::movable)
     }
 
     private fun hostAndPort(endpoint: String): Pair<String, Int> {

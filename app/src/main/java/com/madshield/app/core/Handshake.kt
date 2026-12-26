@@ -1,7 +1,8 @@
 package com.madshield.app.core
 
 /**
- * "Handshake from abroad" (the core's AETHER_HANDSHAKE_VIA): the HTTP/3 handshake leaves through a helper outside the
+ * "Handshake from abroad" (the WARP core's AETHER_HANDSHAKE_VIA, the MASQUE-2 engine's "handshake_via"): the HTTP/3
+ * handshake leaves through a helper outside the
  * country, then the same connection moves to the phone's own line. Cloudflare tags the exit country by where the
  * handshake came from, and the traffic afterwards goes direct, at full speed.
  *
@@ -68,15 +69,29 @@ object Handshake {
      * the handshake through Psiphon in Germany instead.
      */
     fun psiphonStandsBy(c: EngineConfig): Boolean =
-        effective(c) == HandshakeVia.NAT64 && nat64CountryOrAuto(c.handshakeNat64) == "DE"
+        c.engineKind == EngineKind.WARP && effective(c) == HandshakeVia.NAT64 && nat64CountryOrAuto(c.handshakeNat64) == "DE"
 
     /** HTTP/3 only, one WARP hop to move: MASQUE H3, or Gool whose outer hop is H3. */
     fun supported(protocol: Protocol, masqueHttp2: Boolean): Boolean =
         protocol == Protocol.MASQUE_H3 || (protocol == Protocol.GOOL && !masqueHttp2)
 
-    /** What really runs: OFF for the Foxy engine and for every protocol that cannot move a connection. */
-    fun effective(c: EngineConfig): HandshakeVia =
-        if (c.engineKind == EngineKind.WARP && supported(c.protocol, c.masqueHttp2)) c.handshakeVia else HandshakeVia.OFF
+    /** The ways a [kind] of engine can use. Psiphon for a handshake is a service of the WARP core. */
+    fun choices(kind: EngineKind): List<HandshakeVia> =
+        if (kind == EngineKind.MASQUE2) HandshakeVia.entries - HandshakeVia.PSIPHON else HandshakeVia.entries
+
+    /**
+     * What really runs: OFF for the Foxy engine, for every WARP protocol that cannot move a connection and for a way
+     * the engine does not have. A MASQUE-2 account can move its connection too; whether its transport is HTTP/3 is
+     * checked when it starts (it belongs to the account, not to these settings).
+     */
+    fun effective(c: EngineConfig): HandshakeVia {
+        val can = when (c.engineKind) {
+            EngineKind.WARP -> supported(c.protocol, c.masqueHttp2)
+            EngineKind.MASQUE2 -> true
+            EngineKind.FIREFOX -> false
+        }
+        return if (can && c.handshakeVia in choices(c.engineKind)) c.handshakeVia else HandshakeVia.OFF
+    }
 
     /** Extra time a first connection needs: the helper has to come up before the handshake can start. */
     fun allowanceMs(c: EngineConfig): Long = when (effective(c)) {

@@ -130,7 +130,7 @@ fn v6(third: u16, lo_hi: u16, lo_lo: u16) -> IpAddr {
 }
 
 /// The addresses the edge answers on for HTTP/3 (UDP): a handful, tried together.
-fn h3_known(is_v6: bool) -> Vec<IpAddr> {
+pub(crate) fn h3_known(is_v6: bool) -> Vec<IpAddr> {
     if is_v6 {
         vec![v6(0x103, 0, 2), v6(0x104, 0, 2), v6(0x103, 0, 1), v6(0x104, 0, 1)]
     } else {
@@ -140,7 +140,7 @@ fn h3_known(is_v6: bool) -> Vec<IpAddr> {
 
 /// HTTP/2 (TCP) is served from whole ranges, not a few addresses: the `.2` ones first, then random ones. The `.1`
 /// addresses are left out because they answer with an ordinary web certificate, not the edge's.
-fn h2_sample(is_v6: bool, want: usize, rng: &mut impl Rng) -> Vec<IpAddr> {
+pub(crate) fn h2_sample(is_v6: bool, want: usize, rng: &mut impl Rng) -> Vec<IpAddr> {
     let mut out: Vec<IpAddr> = Vec::with_capacity(want);
     if is_v6 {
         out.push(v6(0x103, 0, 2));

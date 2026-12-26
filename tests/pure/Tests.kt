@@ -3172,6 +3172,18 @@ fun handshakeTests() {
         env(nat.copy(handshakeNat64 = it))["AETHER_HANDSHAKE_VIA"] == "nat64:$it"
     } && Handshake.NAT64_COUNTRIES.containsAll(Handshake.NAT64_UNSURE))
 
+    val two = nat.copy(engineKind = EngineKind.MASQUE2, protocol = Protocol.WIREGUARD)
+    check("handshake: MASQUE-2 moves too, whatever the WARP protocol says", Handshake.effective(two) == HandshakeVia.NAT64 &&
+        Handshake.envValue(two.copy(handshakeNat64 = "DE"), null) == "nat64:DE" &&
+        Handshake.envValue(two.copy(handshakeVia = HandshakeVia.LINK), "socks5://u:p@127.0.0.1:1") == "socks5://u:p@127.0.0.1:1")
+    check("handshake: MASQUE-2 has no Psiphon, neither as a way nor standing by",
+        HandshakeVia.PSIPHON !in Handshake.choices(EngineKind.MASQUE2) && HandshakeVia.PSIPHON in Handshake.choices(EngineKind.WARP) &&
+            Handshake.effective(two.copy(handshakeVia = HandshakeVia.PSIPHON)) == HandshakeVia.OFF &&
+            !Handshake.psiphonStandsBy(two.copy(handshakeNat64 = "DE")))
+    check("handshake: MASQUE-2 gets the same extra time",
+        ConnectPolicy.firstPassTimeoutMs(two) == ConnectPolicy.firstPassTimeoutMs(two.copy(handshakeVia = HandshakeVia.OFF)) + 60_000L &&
+            ConnectPolicy.firstPassTimeoutMs(two.copy(handshakeNat64 = "DE")) == ConnectPolicy.firstPassTimeoutMs(two))
+
     check("handshake: proxy forms", Handshake.normalizeProxy("127.0.0.1:1080") == "socks5://127.0.0.1:1080" &&
         Handshake.normalizeProxy(" HTTP://u:p%40ss@example.com:8080/ ") == "http://u:p%40ss@example.com:8080" &&
         Handshake.normalizeProxy("socks5://[2001:db8::1]:1080") == "socks5://[2001:db8::1]:1080")

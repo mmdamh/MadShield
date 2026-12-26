@@ -5,11 +5,13 @@
 //! Settings arrive as one JSON line on stdin; later lines are commands ("rebind", "quit"). The process ends when
 //! stdin does. `--import-aether <file>` prints the pieces of an existing identity file as JSON and exits;
 //! `--identity` reads one settings line from stdin and prints the device certificate, key and pinned hashes.
+//! `--relay` offers only the handshake route on a local UDP port, for the experimental core (see `handoff::relay`).
 
 mod config;
 mod dns;
 mod error;
 mod h2;
+mod handoff;
 mod h3;
 mod ident;
 mod netstack;
@@ -94,10 +96,10 @@ fn main() {
     // every hand-over woke a sleeping core. Measured on a loopback edge: less CPU at every packet rate, and a higher top
     // speed than with two.
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| fail(&format!("runtime: {e}")));
-    rt.block_on(async_main());
+    rt.block_on(async_main(args.get(1).map(String::as_str) == Some("--relay")));
 }
 
-async fn async_main() {
+async fn async_main(relay: bool) {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let first = match lines.next_line().await {
         Ok(Some(l)) => l,
@@ -114,6 +116,21 @@ async fn async_main() {
     let (stack_tx, stack_rx) = watch::channel(None);
     let (ctl_tx, ctl_rx) = mpsc::channel(8);
     let params = tunnel::Params::new(cfg, tls, shared_dns.clone()).unwrap_or_else(|e| fail(&e));
+    if relay {
+        // the end of stdin is the end of the relay
+        tokio::spawn(async move {
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line.trim() == "quit" {
+                    break;
+                }
+            }
+            std::process::exit(0);
+        });
+        if let Err(e) = handoff::relay::run(params).await {
+            fail(&e);
+        }
+        return;
+    }
     let wanted = params.wanted.clone();
     tokio::spawn(tunnel::run(params, stack_tx, ctl_rx));
 

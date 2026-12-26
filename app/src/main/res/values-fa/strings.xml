@@ -904,6 +904,7 @@
     <string name="hs_proxy_invalid">به شکل socks5://host:port یا http://user:password@host:port بنویسید.</string>
     <string name="hs_proxy_not_saved">ذخیره نشد (مخزن کلید گوشی خطا داد).</string>
     <string name="hs_help">فقط دست‌دادن اولِ هر اتصال (چند کیلوبایت) از واسطه می‌گذرد؛ بعد همان اتصال به خط خودتان منتقل می‌شود، پس سرعت همان سرعت خط شماست. Cloudflare کشور خروجی را از مبدأ دست‌دادن تعیین می‌کند. واسطه باید به همان مرکز Cloudflare برسد که خط شما می‌رسد (از ایران، واسطهٔ آلمان می‌رسد). اگر وصل نشد روش دیگری را امتحان کنید یا خاموشش کنید. دروازه‌های NAT64 عمومی را داوطلبان اداره می‌کنند. آزمایشی است و هنوز روی همهٔ شبکه‌ها ثابت نشده. از اتصال بعدی اعمال می‌شود.</string>
+    <string name="hs_masque2_note">برای ماسکیو-۲ نوع اتصالِ اکانت باید خودکار یا HTTP/3 باشد؛ با هستهٔ آزمایشی فقط آدرس‌های IPv4 استفاده می‌شوند.</string>
     <string name="gool_exit_title">کشور خروجی گول</string>
     <string name="gool_exit_auto">خودکار</string>
     <string name="gool_exit_off">مستقیم</string>

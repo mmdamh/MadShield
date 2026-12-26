@@ -86,8 +86,8 @@ fun RoutingScreen(
         ModeGroup(config.mode, idle) { m -> onUpdate { it.copy(mode = m) } }
         if (config.engineKind == EngineKind.MASQUE2) Masque2Group(onOpenMasque2) else ProtocolGroup(config, onUpdate)
         ExitSection(config, connectionState, onUpdate, header = stringResource(R.string.route_group_exit))
-        // The handshake from abroad exists for WARP only.
-        if (config.engineKind == EngineKind.WARP) HandshakeSection(config, connectionState, onUpdate)
+        // The handshake from abroad moves a WARP or MASQUE-2 connection; the Foxy engine has none to move.
+        if (config.engineKind != EngineKind.FIREFOX) HandshakeSection(config, connectionState, onUpdate)
         TrafficGroup(config, onUpdate, onOpenBypass, onOpenApps)
     }
 }

@@ -21,6 +21,7 @@ import com.madshield.app.R
 import com.madshield.app.core.Chain
 import com.madshield.app.core.ConnectionState
 import com.madshield.app.core.EngineConfig
+import com.madshield.app.core.EngineKind
 import com.madshield.app.core.Handshake
 import com.madshield.app.core.HandshakeVia
 import com.madshield.app.core.PrivacyChain
@@ -49,7 +50,11 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun HandshakeSection(config: EngineConfig, state: ConnectionState, onUpdate: ((EngineConfig) -> EngineConfig) -> Unit) {
-    val supported = Handshake.supported(config.protocol, config.masqueHttp2)
+    // MASQUE-2 has no WARP protocol to choose: it can always move (its account's connection type is checked on connect).
+    val masque2 = config.engineKind == EngineKind.MASQUE2
+    val supported = masque2 || Handshake.supported(config.protocol, config.masqueHttp2)
+    val choices = Handshake.choices(config.engineKind)
+    val chosen = config.handshakeVia.takeIf { it in choices } ?: HandshakeVia.OFF
     var picker by rememberSaveable { mutableStateOf(false) }
     var natPicker by rememberSaveable { mutableStateOf(false) }
 
@@ -68,15 +73,15 @@ fun HandshakeSection(config: EngineConfig, state: ConnectionState, onUpdate: ((E
                 MadMore(stringResource(R.string.hs_help))
             }
         } else {
-            HandshakeVia.entries.forEachIndexed { i, via ->
+            choices.forEachIndexed { i, via ->
                 if (i > 0) MadDivider()
                 MadChoice(
                     title = stringResource(viaTitle(via)), subtitle = stringResource(viaLine(via)),
-                    selected = config.handshakeVia == via,
+                    selected = chosen == via,
                     onClick = { onUpdate { it.copy(handshakeVia = via) } }
                 )
             }
-            AnimatedContent(targetState = config.handshakeVia, transitionSpec = { Motion.crossfade }, label = "hs-body") { via ->
+            AnimatedContent(targetState = chosen, transitionSpec = { Motion.crossfade }, label = "hs-body") { via ->
                 Column(Modifier.fillMaxWidth()) {
                     when (via) {
                         HandshakeVia.OFF -> Unit
@@ -117,7 +122,10 @@ fun HandshakeSection(config: EngineConfig, state: ConnectionState, onUpdate: ((E
                 }
             }
             MadDivider()
-            MadPad(vertical = 8.dp) { MadMore(stringResource(R.string.hs_help)) }
+            MadPad(vertical = 8.dp) {
+                if (masque2 && chosen != HandshakeVia.OFF) MadNotice(stringResource(R.string.hs_masque2_note))
+                MadMore(stringResource(R.string.hs_help))
+            }
         }
     }
 

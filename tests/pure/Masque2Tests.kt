@@ -215,6 +215,13 @@ fun masque2SingBoxTests() {
         r[1] == r[0].copy(h2 = false) && r.size == r.distinct().size)
     check("core: a fixed transport and name are obeyed", Masque2SingBox.targets(acc.copy(transport = Masque2.TR_H2, sni = "mine.example"), "h3 162.159.199.7:443 x")
         .all { it.h2 && it.sni == "mine.example" })
+    val away = Masque2SingBox.targets(acc, "h2 162.159.199.7:443 kept.example", handshake = true)
+    check("core: a handshake from abroad uses HTTP/3 over IPv4 only", away.isNotEmpty() && away.all { !it.h2 && !Masque2.isIpv6Endpoint(it.endpoint) } &&
+        Masque2SingBox.targets(acc.copy(transport = Masque2.TR_H2), null, handshake = true).isEmpty() &&
+        Masque2SingBox.targets(acc.copy(ipMode = Masque2.IP_V6), null, handshake = true).isEmpty())
+    val routed = MiniJson.parseObject(Masque2.settingsJson(acc, "127.0.0.1:5", 20, 1280, true, emptyList(), handshakeVia = "socks5://u:p@127.0.0.1:1", relayTo = "162.159.198.1:443"))!!
+    check("masque2: the handshake route and the relay's edge reach the engine", routed["handshake_via"] == "socks5://u:p@127.0.0.1:1" && routed["relay_to"] == "162.159.198.1:443" &&
+        MiniJson.parseObject(Masque2.settingsJson(acc, "127.0.0.1:5", 20, 1280, true, emptyList()))!!.let { "handshake_via" !in it && "relay_to" !in it })
     check("core: the address family is obeyed", Masque2SingBox.targets(acc.copy(ipMode = Masque2.IP_V6), "h3 162.159.198.1:443 x").all { Masque2.isIpv6Endpoint(it.endpoint) })
     check("core: a remembered WireGuard gateway is not used", Masque2SingBox.targets(acc, "h3 162.159.192.5:443 x").none { Masque2.isWireGuardEdge(it.endpoint) })
     check("core: own-list mode does not take an address from memory", Masque2SingBox.targets(acc.copy(endpointMode = Masque2.EP_CUSTOM, endpoints = listOf("162.159.198.9:443")),

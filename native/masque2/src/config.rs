@@ -51,6 +51,13 @@ pub struct Config {
     /// HTTP/3 sender: "cubic" (default), "reno" or "bbr".
     #[serde(default)]
     pub congestion: Option<String>,
+    /// "Handshake from abroad": where the HTTP/3 handshake leaves from before the connection moves to this line.
+    /// "socks5://[user:password@]host:port", "http://…", "nat64" or "nat64:NL,GB" (or /96 prefixes). See `handoff`.
+    #[serde(default)]
+    pub handshake_via: Option<String>,
+    /// Only with `--relay`: the edge's address the relayed datagrams go to ("socks" is then the relay's own UDP port).
+    #[serde(default)]
+    pub relay_to: Option<String>,
 }
 
 /// How the tunnel reaches the edge.

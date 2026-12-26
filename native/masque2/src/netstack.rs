@@ -316,6 +316,11 @@ pub struct UdpSender {
 }
 
 impl UdpSender {
+    /// Like `send_to` without waiting: with the stack's queue full the datagram is dropped, as a busy link would.
+    pub fn try_send_to(&self, dst: SocketAddr, data: Vec<u8>) {
+        let _ = self.data_in.try_send(DataIn::Udp(self.id, dst, data));
+    }
+
     pub async fn send_to(&self, dst: SocketAddr, data: Vec<u8>) -> Result<()> {
         self.data_in
             .send(DataIn::Udp(self.id, dst, data))

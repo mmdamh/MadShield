@@ -6,8 +6,8 @@
 //! and accepted CONNECT-IP request, wins. The others are dropped at once. A failed round is retried after a second.
 //!
 //! Battery notes: one connection, a keepalive the app can stretch, and nothing that wakes up on a timer while the
-//! tunnel is idle apart from what the netstack and the transport need. Path-MTU probing is only switched on for IPv6
-//! (see `quic_settings`). Retries slow down after a few failed rounds.
+//! tunnel is idle apart from what the netstack and the transport need. On IPv4 the path MTU is probed only after the
+//! packet size was lost (see `quic_settings`). Retries slow down after a few failed rounds.
 
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -19,7 +19,8 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::{JoinHandle, JoinSet};
 
-use crate::config::{Config, Congestion};
+use crate::config::{Config, Congestion, Transport};
+use crate::handoff::{self, Door};
 use crate::netstack::{self, StackHandle};
 use crate::pick::{self, Candidate, Inputs, LastGood, Reach, Roster, Slot, Via};
 use crate::{dns, h2, h3};
@@ -31,6 +32,8 @@ const H3_REQUEST: Duration = Duration::from_secs(4);
 /// winner by then is over and the next one starts with other addresses.
 const H2_BATCH_LIMIT: Duration = Duration::from_millis(3500);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
+/// After "handshake from abroad" moved the connection to this line: how long the line has to carry an answer.
+const MOVE_TIMEOUT: Duration = Duration::from_secs(8);
 const SOCKET_BUF: usize = 512 * 1024;
 const DATAGRAM_BUF: usize = 512 * 1024;
 const CHANNEL: usize = 512;
@@ -40,6 +43,8 @@ const BACKOFF_STEPS: [u64; 13] = [1, 1, 1, 1, 1, 2, 4, 8, 15, 30, 60, 120, 300];
 const LEAN_AFTER: usize = 10;
 /// An app asking for a connection ends a long wait, but not sooner than this.
 const DEMAND_FLOOR: Duration = Duration::from_secs(30);
+/// How long after large packets were judged lost before their size is tried again.
+const BLACK_HOLE_COOLDOWN: Duration = Duration::from_secs(3);
 /// QUIC's own floor for the first packets on IPv6, where a path may carry no more than 1280 bytes in total.
 const V6_INITIAL_MTU: u16 = 1232;
 
@@ -76,22 +81,28 @@ fn quic_settings(cfg: &Config, v6: bool) -> quinn::TransportConfig {
     t.keep_alive_interval(Some(Duration::from_secs(keepalive)));
     let idle = Duration::from_secs(keepalive * 2 + 5);
     t.max_idle_timeout(quinn::IdleTimeout::try_from(idle).ok());
-    // `min_mtu` is the size the sender falls back to when it decides that large packets are being swallowed. Its own
-    // default (1200) is below what a tunnel packet needs, and a few bursts of ordinary loss on a mobile network are
-    // enough to set it off: every large packet was then dropped here for the rest of the session.
+    // The sender may decide that large packets are being swallowed (a few bursts of ordinary loss on a mobile network
+    // are enough) and drop to its floor of 1200 bytes, below what a tunnel packet needs. Path-MTU discovery brings the
+    // size back after a short wait. The floor itself stays at its default: the first packets of a connection are padded
+    // to it, and they have to fit paths that carry less than a full tunnel packet.
+    let discovery = |upper: u16| {
+        let mut d = quinn::MtuDiscoveryConfig::default();
+        d.upper_bound(upper);
+        d.black_hole_cooldown(BLACK_HOLE_COOLDOWN);
+        d
+    };
     if v6 {
         // An IPv6 path may carry no more than 1280 bytes: start inside that and let the path say how much more it takes
-        // (a handful of probes now, one every ten minutes after). Never below what every IPv6 path carries.
+        // (a handful of probes now, one every ten minutes after).
         t.initial_mtu(V6_INITIAL_MTU);
         t.min_mtu(V6_INITIAL_MTU);
-        t.mtu_discovery_config(Some(quinn::MtuDiscoveryConfig::default()));
+        t.mtu_discovery_config(Some(discovery(1452)));
     } else {
-        // No path-MTU probing on IPv4 (its probes are traffic nobody asked for): the size is fixed from the tunnel MTU,
-        // and it stays fixed.
+        // The size comes from the tunnel MTU and discovery is bounded by it, so on IPv4 nothing is probed unless the
+        // size was lost.
         let size = (cfg.mtu() as u16 + 60).clamp(1300, 1452);
-        t.mtu_discovery_config(None);
         t.initial_mtu(size);
-        t.min_mtu(size);
+        t.mtu_discovery_config(Some(discovery(size)));
     }
     t.datagram_receive_buffer_size(Some(DATAGRAM_BUF));
     t.datagram_send_buffer_size(DATAGRAM_BUF);
@@ -107,7 +118,8 @@ fn quic_settings(cfg: &Config, v6: bool) -> quinn::TransportConfig {
     t
 }
 
-fn make_endpoint(addr: SocketAddr) -> std::io::Result<quinn::Endpoint> {
+/// A UDP socket on this line, for an edge of `addr`'s family.
+fn udp_socket(addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     let (domain, bind): (Domain, SocketAddr) = if addr.is_ipv4() {
         (Domain::IPV4, "0.0.0.0:0".parse().unwrap())
     } else {
@@ -127,8 +139,11 @@ fn make_endpoint(addr: SocketAddr) -> std::io::Result<quinn::Endpoint> {
             sock.send_buffer_size().unwrap_or(0) / 1024
         );
     }
-    let std_sock: std::net::UdpSocket = sock.into();
-    quinn::Endpoint::new(quinn::EndpointConfig::default(), None, std_sock, Arc::new(quinn::TokioRuntime))
+    Ok(sock.into())
+}
+
+fn make_endpoint(addr: SocketAddr) -> std::io::Result<quinn::Endpoint> {
+    quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket(addr)?, Arc::new(quinn::TokioRuntime))
 }
 
 /// Runs `fut` with a time limit, and gives up early when the app sends a control message.
@@ -154,6 +169,8 @@ pub struct Params {
     h3_v6: quinn::ClientConfig,
     tls_h2: Arc<rustls::ClientConfig>,
     pub dns: Vec<IpAddr>,
+    /// "Handshake from abroad", when the settings name a route for it.
+    pub(crate) door: Option<Door>,
     /// Told by the SOCKS side when an app asks for a connection while there is no tunnel.
     pub wanted: Arc<Notify>,
 }
@@ -161,14 +178,26 @@ pub struct Params {
 impl Params {
     /// `tls` is the device-certificate configuration with ALPN h3; HTTP/2 gets the same one with ALPN h2.
     pub fn new(cfg: Config, tls: rustls::ClientConfig, dns: Vec<IpAddr>) -> Result<Params, String> {
+        let door = match cfg.handshake_via.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(spec) => Some(Door::parse(spec)?),
+            None => None,
+        };
+        // Refused rather than ignored: connecting without it would show the home country as the exit.
+        if door.is_some() && cfg.transport() == Transport::H2 {
+            return Err("handshake from abroad needs HTTP/3: an HTTP/2 connection cannot move to another line".to_string());
+        }
         let mut for_h2 = tls.clone();
         for_h2.alpn_protocols = vec![b"h2".to_vec()];
         let h3_v4 = client_config(&cfg, tls.clone(), false)?;
         let h3_v6 = client_config(&cfg, tls, true)?;
-        Ok(Params { cfg, h3_v4, h3_v6, tls_h2: Arc::new(for_h2), dns, wanted: Arc::new(Notify::new()) })
+        Ok(Params { cfg, h3_v4, h3_v6, tls_h2: Arc::new(for_h2), dns, door, wanted: Arc::new(Notify::new()) })
     }
 
-    fn quic_for(&self, addr: &SocketAddr) -> quinn::ClientConfig {
+    pub(crate) fn tls_h2(&self) -> Arc<rustls::ClientConfig> {
+        self.tls_h2.clone()
+    }
+
+    pub(crate) fn quic_for(&self, addr: &SocketAddr) -> quinn::ClientConfig {
         if addr.is_ipv6() { self.h3_v6.clone() } else { self.h3_v4.clone() }
     }
 }
@@ -188,9 +217,11 @@ struct Ctx {
 }
 
 /// A candidate that completed the whole opening.
-struct Won {
-    cand: Candidate,
-    opened: Opened,
+pub(crate) struct Won {
+    pub(crate) cand: Candidate,
+    pub(crate) opened: Opened,
+    /// Set when the opening went through another route: the connection still has to move to this line.
+    pub(crate) boot: Option<handoff::Bootstrap>,
 }
 
 type Failure = (Candidate, String);
@@ -226,7 +257,7 @@ async fn attempt_h3(client: quinn::ClientConfig, ctx: Ctx, slot: Slot) -> Result
     if conn.max_datagram_size().is_none() {
         return Err(fail(&cand, "the edge does not accept datagrams".into()));
     }
-    Ok(Won { cand, opened: Opened::H3 { endpoint, conn, req } })
+    Ok(Won { cand, opened: Opened::H3 { endpoint, conn, req }, boot: None })
 }
 
 async fn attempt_h2(tls: Arc<rustls::ClientConfig>, slot: Slot, deadline: tokio::time::Instant) -> Result<Won, Failure> {
@@ -240,7 +271,7 @@ async fn attempt_h2(tls: Arc<rustls::ClientConfig>, slot: Slot, deadline: tokio:
         h2::open(conn).await
     };
     match tokio::time::timeout_at(deadline, opened).await {
-        Ok(Ok(link)) => Ok(Won { cand, opened: Opened::H2(link) }),
+        Ok(Ok(link)) => Ok(Won { cand, opened: Opened::H2(link), boot: None }),
         Ok(Err(e)) => Err(fail(&cand, e)),
         Err(_) => Err(fail(&cand, "no answer in time".into())),
     }
@@ -333,7 +364,7 @@ fn describe(failures: &[Failure]) -> String {
 }
 
 /// What each family can reach right now: connecting a UDP socket sends nothing, it only needs a route.
-fn reach() -> Reach {
+pub(crate) fn reach() -> Reach {
     fn route(local: &str, remote: &str) -> bool {
         std::net::UdpSocket::bind(local).and_then(|s| s.connect(remote)).is_ok()
     }
@@ -371,21 +402,21 @@ fn save_last_good(cfg: &Config, good: &LastGood) {
 }
 
 /// An open CONNECT-IP request on either transport.
-enum Opened {
+pub(crate) enum Opened {
     H3 { endpoint: quinn::Endpoint, conn: quinn::Connection, req: h3::ConnectIp },
     H2(h2::H2Link),
 }
 
 /// What keeps the session going once the pumps run.
-struct Running {
+pub(crate) struct Running {
     tasks: Vec<JoinHandle<()>>,
     /// Gets the reason when one of the pumps (or the connection) ends.
     why: mpsc::UnboundedReceiver<String>,
-    shutdown: Box<dyn FnOnce() + Send>,
+    shutdown: Box<dyn FnOnce() + Send + Sync>,
 }
 
 impl Running {
-    fn stop(self) {
+    pub(crate) fn stop(self) {
         for t in &self.tasks {
             t.abort();
         }
@@ -393,7 +424,7 @@ impl Running {
     }
 }
 
-fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_stack_tx: mpsc::Sender<Vec<u8>>, keepalive: Duration) -> Running {
+pub(crate) fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_stack_tx: mpsc::Sender<Vec<u8>>, keepalive: Duration) -> Running {
     let (why_tx, why) = mpsc::unbounded_channel::<String>();
     match opened {
         Opened::H3 { endpoint, conn, req } => {
@@ -436,7 +467,7 @@ fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_stack_tx: mp
                 let e = closed_conn.closed().await;
                 let _ = tx.send(format!("connection closed: {e}"));
             });
-            let shutdown: Box<dyn FnOnce() + Send> = Box::new(move || {
+            let shutdown: Box<dyn FnOnce() + Send + Sync> = Box::new(move || {
                 conn.close(0u32.into(), b"");
                 drop((request_send, keep, endpoint));
             });
@@ -461,7 +492,7 @@ fn start(opened: Opened, from_stack_rx: mpsc::Receiver<Vec<u8>>, to_stack_tx: mp
                 let _ = (&mut { conn_task }).await;
                 let _ = tx.send("the connection ended".to_string());
             });
-            let shutdown: Box<dyn FnOnce() + Send> = Box::new(move || drop(requests));
+            let shutdown: Box<dyn FnOnce() + Send + Sync> = Box::new(move || drop(requests));
             Running { tasks: vec![out, inn, ka, watch_conn], why, shutdown }
         }
     }
@@ -477,8 +508,13 @@ impl Opened {
 }
 
 async fn session(p: &Params, won: Won, stack_tx: &watch::Sender<Option<StackHandle>>, ctl: &mut mpsc::Receiver<Control>) -> End {
-    let Won { cand, opened } = won;
+    let Won { cand, opened, boot } = won;
     let via = opened.via();
+    // kept for the move: `start` takes the connection's parts over
+    let endpoint = match &opened {
+        Opened::H3 { endpoint, .. } if boot.is_some() => Some(endpoint.clone()),
+        _ => None,
+    };
     // The inner MTU: what the user set, or less when the first QUIC packets cannot carry it (stream id and context id
     // take two bytes of every datagram).
     let mtu = match &opened {
@@ -499,14 +535,30 @@ async fn session(p: &Params, won: Won, stack_tx: &watch::Sender<Option<StackHand
     let mut running = start(opened, from_stack_rx, to_stack_tx, Duration::from_secs(p.cfg.keepalive_secs()));
 
     // up only when a real answer comes back through the tunnel
-    let probe = {
+    let probe = || {
         let stack = stack.clone();
         let servers = p.dns.clone();
         async move { if dns::tunnel_works(&stack, &servers).await { Ok(()) } else { Err("no answer through the tunnel".to_string()) } }
     };
-    if let Err(end) = guard(ctl, "probe", PROBE_TIMEOUT, probe).await {
+    if let Err(end) = guard(ctl, "probe", PROBE_TIMEOUT, probe()).await {
         running.stop();
         return end;
+    }
+
+    // "Handshake from abroad": the edge has seen the request and answered over the other route; from here on the same
+    // connection runs on this line, and it has to prove that too before anyone is told the tunnel is up.
+    if let (Some(endpoint), Some(boot)) = (endpoint, boot) {
+        let moved = udp_socket(cand.addr).and_then(|s| endpoint.rebind(s));
+        if let Err(e) = moved {
+            running.stop();
+            return End::Failed(format!("the connection could not move to this line: {e}"));
+        }
+        if let Err(end) = guard(ctl, "the connection did not move to this line (HTTP/3 may be blocked here)", MOVE_TIMEOUT, probe()).await {
+            running.stop();
+            return end;
+        }
+        drop(boot);
+        say!("note: handshake made through the other route; the connection now runs on this line");
     }
 
     let started = Instant::now();
@@ -566,6 +618,9 @@ pub async fn run(p: Params, stack_tx: watch::Sender<Option<StackHandle>>, mut ct
     // rounds in a row in which nothing worked: also the rotation of names and listed addresses
     let mut failed = 0usize;
     loop {
+        if let Some(door) = &p.door {
+            say!("state=connecting handshake={door} round={failed}");
+        }
         let roster = {
             let mut rng = rand::rng();
             pick::roster(
@@ -583,9 +638,18 @@ pub async fn run(p: Params, stack_tx: watch::Sender<Option<StackHandle>>, mut ct
             )
         };
         let roster = if failed >= LEAN_AFTER { roster.lean(failed) } else { roster };
-        let (h3n, h2n) = roster.count();
-        say!("state=connecting h3={h3n} h2={h2n} round={failed}");
-        let won = match race(&p, roster, &mut ctl).await {
+        let opening = match &p.door {
+            Some(door) => tokio::select! {
+                r = handoff::round(&p, door, failed, reach().v6) => r.map_err(End::Failed),
+                c = ctl.recv() => Err(match c { Some(Control::Rebind) => End::Retry, _ => End::Quit }),
+            },
+            None => {
+                let (h3n, h2n) = roster.count();
+                say!("state=connecting h3={h3n} h2={h2n} round={failed}");
+                race(&p, roster, &mut ctl).await
+            }
+        };
+        let won = match opening {
             Ok(w) => w,
             Err(End::Quit) => return,
             Err(End::Retry) => {
@@ -711,8 +775,9 @@ mod tests {
         let _ = reach();
     }
 
-    /// A server, and in front of it a relay that loses the client's large packets while `lose` is set.
-    async fn lossy_path(lose: Arc<AtomicBool>) -> (quinn::Endpoint, SocketAddr, [u8; 32]) {
+    /// A server, and in front of it a relay that loses the client's large packets while `lose` is set and notes the
+    /// size of the client's first packet in `first`.
+    async fn lossy_path(lose: Arc<AtomicBool>, first: Arc<std::sync::atomic::AtomicUsize>) -> (quinn::Endpoint, SocketAddr, [u8; 32]) {
         use sha2::{Digest, Sha256};
         let key = rcgen::KeyPair::generate().unwrap();
         let cert = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap().self_signed(&key).unwrap();
@@ -744,6 +809,7 @@ mod tests {
                     r = front.recv_from(&mut up) => {
                         let Ok((n, from)) = r else { break };
                         client = Some(from);
+                        let _ = first.compare_exchange(0, n, Ordering::SeqCst, Ordering::SeqCst);
                         if !(lose.load(Ordering::SeqCst) && n > 1250) {
                             let _ = back.send(&up[..n]).await;
                         }
@@ -763,7 +829,8 @@ mod tests {
     #[tokio::test]
     async fn bursts_of_loss_do_not_shrink_the_packets_for_the_rest_of_the_session() {
         let lose = Arc::new(AtomicBool::new(false));
-        let (server, addr, pin) = lossy_path(lose.clone()).await;
+        let first = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (server, addr, pin) = lossy_path(lose.clone(), first.clone()).await;
         tokio::spawn(async move {
             while let Some(incoming) = server.accept().await {
                 tokio::spawn(async move {
@@ -779,6 +846,9 @@ mod tests {
         let client = client_config(&cfg, tls, false).unwrap();
         let endpoint = make_endpoint(addr).unwrap();
         let conn = endpoint.connect_with(client, addr, "localhost").unwrap().await.unwrap();
+        // The first packet is QUIC's ordinary 1200 bytes, not a full-size one: a path that carries less than a full
+        // tunnel packet still lets the connection start.
+        assert_eq!(first.load(Ordering::SeqCst), 1200, "size of the first packet");
 
         // one full tunnel packet: 1280 bytes and the two bytes in front of it
         let full = Bytes::from(vec![0u8; 1282]);
@@ -794,6 +864,14 @@ mod tests {
                 let _ = conn.send_datagram(Bytes::from_static(&[0u8; 40]));
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
+        }
+        // If the losses were taken for a path that swallows large packets, the size comes back within seconds.
+        for _ in 0..80 {
+            if conn.max_datagram_size().unwrap() >= full.len() {
+                break;
+            }
+            let _ = conn.send_datagram(Bytes::from_static(&[0u8; 40]));
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(
             conn.max_datagram_size().unwrap() >= full.len(),

@@ -136,6 +136,11 @@ class EngineProcessManager(private val context: Context) {
     @Volatile private var singboxPort: Int = 0
     /** The handshake helper (a second sing-box, see [SingBoxConfig.buildHelper]); not part of [isRunning]. */
     @Volatile private var helper: Process? = null
+    /** Handshake from abroad for the experimental MASQUE core: our engine as the route only (`--relay`). */
+    @Volatile private var relay: Process? = null
+    private var relayPump: Job? = null
+    /** How long the experimental core has to carry its first request. */
+    @Volatile private var coreProofLimitMs = CORE_PROOF_MS
     private var helperPump: Job? = null
 
     // Live link switch (update18): what is needed to restart ONLY sing-box, and who may touch its fields.
@@ -283,6 +288,15 @@ class EngineProcessManager(private val context: Context) {
             HandshakeVia.PROXY -> proxyUrl = Handshake.normalizeProxy(handshake.proxy)
                 ?: throw EnginePreflightException("Handshake from abroad: write a valid proxy first (socks5://host:port or http://host:port).")
         }
+        // A MASQUE-2 connection can only move to this line over HTTP/3 (and the experimental core only over IPv4).
+        if (m2 && masque2 != null && via != HandshakeVia.OFF) {
+            if (Masque2.cleanTransport(masque2.transport) == Masque2.TR_H2) {
+                throw EnginePreflightException("Handshake from abroad needs HTTP/3: set the MASQUE-2 account's connection type to Auto or HTTP/3, or turn the handshake off.")
+            }
+            if (sbCore && Masque2SingBox.targets(masque2, null, handshake = true).isEmpty()) {
+                throw EnginePreflightException("Handshake from abroad: this account has no IPv4 edge address for the experimental core.")
+            }
+        }
         val chainDir = when (chain) {
             PrivacyChain.PSIPHON -> File(context.filesDir, "psiphon")
             PrivacyChain.TOR -> File(context.filesDir, "tor")
@@ -354,13 +368,18 @@ class EngineProcessManager(private val context: Context) {
             handshakePsiphonBin = psiphonBin.takeIf { via == HandshakeVia.PSIPHON || (Handshake.psiphonStandsBy(config) && it.isFile) }?.absolutePath
         )
 
+        // Handshake from abroad with MASQUE-2: the same ways as WARP, handed to our engine (itself, or as the relay).
+        val m2Handshake: String? = if (!m2) null
+        else Handshake.envValue(config, helperLink?.let { startHelper(singboxBin, it) } ?: proxyUrl)
+
         // The experimental core's settings: one edge address, one transport and one server name per start.
+        var relayAt: String? = null
         var coreConfig: String? = null
         var coreTry: Masque2SingBox.Target? = null
         val coreDir = File(context.cacheDir, "singbox-core")
         if (sbCore && masque2 != null && identity != null) {
             val memory = File(context.filesDir, "m2-last-endpoint")
-            val all = Masque2SingBox.targets(masque2, runCatching { memory.readText() }.getOrNull())
+            val all = Masque2SingBox.targets(masque2, runCatching { memory.readText() }.getOrNull(), handshake = m2Handshake != null)
             val key = "${masque2.id}:${config.masque2Rev}"
             val tries = File(context.filesDir, CORE_TRIES_FILE)
             val done = Masque2SingBox.triesDone(runCatching { tries.readText() }.getOrNull(), key)
@@ -374,6 +393,17 @@ class EngineProcessManager(private val context: Context) {
                 if (config.powerSaver) BatterySaver.H3_KEEPALIVE_SECS else 20, config.dnsResolvers
             )
             coreDir.mkdirs()
+            if (m2Handshake != null) {
+                val at = "${SingBoxConfig.LISTEN_HOST}:${freeUdpPort()}"
+                startRelay(
+                    File(nativeDir, EngineEnv.MASQUE2_BIN),
+                    Masque2.settingsJson(
+                        masque2, at, if (config.powerSaver) BatterySaver.H3_KEEPALIVE_SECS else 20, config.effectiveMtu,
+                        config.udpEffective, config.dnsResolvers, handshakeVia = m2Handshake, relayTo = target.endpoint
+                    )
+                )
+                relayAt = at
+            }
         }
 
         val pb = (if (sbCore) ProcessBuilder(bin.absolutePath, "run", "-c", "stdin", "-D", coreDir.absolutePath, "--disable-color")
@@ -383,6 +413,7 @@ class EngineProcessManager(private val context: Context) {
         pb.environment().apply {
             keys.removeAll { EngineEnvironment.isInherited(it) }
             putAll(env)
+            relayAt?.let { put("MADSHIELD_HANDSHAKE_RELAY", it) }
         }
 
         // Log the NON-secret part of the configuration only (MASQUE-2 gets its account on stdin, never here).
@@ -409,7 +440,7 @@ class EngineProcessManager(private val context: Context) {
             val line = Masque2.settingsJson(
                 masque2, "127.0.0.1:${plan.corePort}", if (config.powerSaver) BatterySaver.H3_KEEPALIVE_SECS else 20,
                 config.effectiveMtu, config.udpEffective, config.dnsResolvers,
-                cacheFile = File(context.filesDir, "m2-last-endpoint").absolutePath
+                cacheFile = File(context.filesDir, "m2-last-endpoint").absolutePath, handshakeVia = m2Handshake
             )
             try {
                 p.outputStream.write((line + "\n").toByteArray(Charsets.UTF_8))
@@ -441,6 +472,7 @@ class EngineProcessManager(private val context: Context) {
         ActiveCore.port = plan.corePort
         if (sbCore && coreTry != null) {
             coreNeedsProof = true
+            coreProofLimitMs = CORE_PROOF_MS + Handshake.allowanceMs(config)
             coreStartedAt = System.currentTimeMillis()
             proveCore(p, plan.corePort, coreTry, hasChain = sbLink != null)
         }
@@ -449,7 +481,7 @@ class EngineProcessManager(private val context: Context) {
             // port nobody listens on and fills the log with "connection refused" while it retries (update67).
             startChainWhenCoreIsUp(
                 p, singboxBin, sbLink, chainLink ?: "", corePort = plan.corePort, listenPort = plan.chainPort ?: config.socksPort,
-                waitMs = if (m2) ConnectPolicy.MASQUE2_PASS_MS else CHAIN_CORE_WAIT_MS,
+                waitMs = if (m2) ConnectPolicy.MASQUE2_PASS_MS + Handshake.allowanceMs(config) else CHAIN_CORE_WAIT_MS,
                 coreUp = { !sbCore || coreProven }
             )
         }
@@ -634,7 +666,7 @@ class EngineProcessManager(private val context: Context) {
             if (chainReady) return null
             if (cancelled()) return "cancelled"
             if (!isRunning) return failureReason() ?: "the engine process exited"
-            if (coreUnproven && (coreRejected || System.currentTimeMillis() - coreStartedAt >= CORE_PROOF_MS)) return coreSilent()
+            if (coreUnproven && (coreRejected || System.currentTimeMillis() - coreStartedAt >= coreProofLimitMs)) return coreSilent()
             // A chain can take minutes to start; poll slower the longer it takes instead of 6 times a second throughout.
             try { Thread.sleep(PowerPolicy.readyPollMs(System.currentTimeMillis() - startedAt)) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); return "cancelled" }
         }
@@ -652,7 +684,7 @@ class EngineProcessManager(private val context: Context) {
     private fun coreSilent(): String {
         val last = synchronized(tail) { tail.lastOrNull() }?.takeIf { it.isNotBlank() && !it.contains("sing-box", ignoreCase = true) }
         val what = if (coreRejected) "this address presented a certificate that is not a MASQUE edge key"
-        else "no connection in ${CORE_PROOF_MS / 1000}s"
+        else "no connection in ${coreProofLimitMs / 1000}s"
         return "the experimental MASQUE core: $what ($coreTarget). The next try uses another address or protocol" +
             (last?.let { " [${it.take(160)}]" } ?: "")
     }
@@ -773,7 +805,64 @@ class EngineProcessManager(private val context: Context) {
             ?: found.firstOrNull { !it.isLinkLocalAddress })?.hostAddress
     }.getOrNull() ?: SingBoxConfig.WG_DEFAULT_DNS
 
+    private fun freeUdpPort(): Int =
+        java.net.DatagramSocket(0, java.net.InetAddress.getByName(SingBoxConfig.LISTEN_HOST)).use { it.localPort }
+
+    /**
+     * Starts our engine as the handshake route of the experimental core and waits until its port is open. [settings]
+     * holds the device key and goes in on stdin, which then stays open: its end ends the relay. It does nothing until
+     * sing-box sends its handshake, and nothing again once the connection has moved away.
+     */
+    private fun startRelay(engine: File, settings: String) {
+        fun fail(why: String?): Nothing {
+            stopHelper()
+            throw IllegalStateException("The handshake relay did not start" + (why?.let { ": ${it.take(160)}" } ?: ""))
+        }
+        val pb = ProcessBuilder(engine.absolutePath, "--relay").directory(context.filesDir).redirectErrorStream(true)
+        pb.environment().keys.removeAll { EngineEnvironment.isInherited(it) }
+        val rp = try { pb.start() } catch (e: IOException) { fail(e.message) }
+        relay = rp
+        try {
+            rp.outputStream.write((settings + "\n").toByteArray(Charsets.UTF_8))
+            rp.outputStream.flush()
+        } catch (e: IOException) {
+            fail(e.message)
+        }
+        val answered = java.util.concurrent.CountDownLatch(1)
+        val listening = java.util.concurrent.atomic.AtomicBoolean(false)
+        val last = java.util.concurrent.atomic.AtomicReference<String>()
+        relayPump = scope.launch {
+            try {
+                BufferedReader(InputStreamReader(rp.inputStream)).use { reader ->
+                    while (isActive) {
+                        val line = reader.readLine() ?: break
+                        if (line.startsWith("state=listening")) {
+                            listening.set(true)
+                            answered.countDown()
+                        } else {
+                            last.set(line)
+                            RingLogBuffer.append("[handshake] $line")
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                // pipe closed on stop()
+            }
+            answered.countDown()
+        }
+        answered.await(HELPER_START_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if (!listening.get()) fail(last.get())
+    }
+
+    /** Stops whatever carries a handshake: the link helper and the relay. */
     private fun stopHelper() {
+        relayPump?.cancel()
+        relayPump = null
+        relay?.let { rp ->
+            relay = null
+            rp.destroy()
+            scope.launch { CoreProcessGuard.stop(rp, 750) }
+        }
         helperPump?.cancel()
         helperPump = null
         val sp = helper ?: return

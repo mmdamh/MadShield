@@ -108,8 +108,16 @@ pub async fn dial(addr: SocketAddr, sni: &str, tls: Arc<rustls::ClientConfig>) -
     let socket = if addr.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() }.map_err(|e| format!("tcp socket: {e}"))?;
     let tcp: TcpStream = socket.connect(addr).await.map_err(|e| format!("tcp connect: {e}"))?;
     let _ = tcp.set_nodelay(true);
+    secure(tcp, sni, tls).await
+}
+
+/// TLS and the HTTP/2 handshake on a stream that already reaches the edge (directly or through something else).
+pub async fn secure<S>(stream: S, sni: &str, tls: Arc<rustls::ClientConfig>) -> Result<H2Conn, String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let name = rustls::pki_types::ServerName::try_from(sni.to_string()).map_err(|_| format!("{sni:?} is not a valid server name"))?;
-    let stream = tokio_rustls::TlsConnector::from(tls).connect(name, tcp).await.map_err(|e| format!("tls: {e}"))?;
+    let stream = tokio_rustls::TlsConnector::from(tls).connect(name, stream).await.map_err(|e| format!("tls: {e}"))?;
     handshake(stream).await
 }
 

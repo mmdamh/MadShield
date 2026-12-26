@@ -421,7 +421,7 @@ object ConnectPolicy {
 
     fun firstPassTimeoutMs(c: EngineConfig): Long =
         if (c.engineKind == EngineKind.FIREFOX) FxVpn.START_ALLOWANCE_MS + chainAllowanceMs(c)
-        else if (c.engineKind == EngineKind.MASQUE2) MASQUE2_PASS_MS + chainAllowanceMs(c)
+        else if (c.engineKind == EngineKind.MASQUE2) MASQUE2_PASS_MS + chainAllowanceMs(c) + Handshake.allowanceMs(c)
         else (if (c.protocol == Protocol.WIREGUARD) SIMPLE_PASS_MS else SCANNED_PASS_MS) + chainAllowanceMs(c) +
             Handshake.allowanceMs(c)
 

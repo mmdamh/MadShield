@@ -34,6 +34,15 @@ sed -i 's/.*MadShield: no ALPN.*//; s/negotiated != "h2"/negotiated != "h9"/' "$
 if python3 "$ROOT/native/singbox-patches/h2-no-alpn/apply.py" "$work/drift2" 2>/dev/null; then echo "FAIL: a drifted tree was accepted"; exit 1; fi
 echo "OK: h2-no-alpn patch applies once and refuses drift"
 
+# handshake-abroad (experimental MASQUE core): applies once, refuses a second run and a drifted tree.
+cp -r "$sb" "$work/drift3"
+python3 "$ROOT/native/singbox-patches/handshake-abroad/apply.py" "$sb"
+grep -q "c.madshieldDial(ctx, relay)" "$sb/transport/http/client_h3.go"
+if python3 "$ROOT/native/singbox-patches/handshake-abroad/apply.py" "$sb" 2>/dev/null; then echo "FAIL: second run was accepted"; exit 1; fi
+sed -i 's/return stream, conn, nil/return stream, conn, error(nil)/' "$work/drift3/transport/http/client_h3.go"
+if python3 "$ROOT/native/singbox-patches/handshake-abroad/apply.py" "$work/drift3" 2>/dev/null; then echo "FAIL: a drifted tree was accepted"; exit 1; fi
+echo "OK: handshake-abroad patch applies once and refuses drift"
+
 # wireguard-go patch (update58): applies once to the module version named in go.mod, refuses a second run.
 wg="$(grep -E 'github.com/sagernet/wireguard-go ' "$sb/go.mod" | head -1 | awk '{print $2}' || true)"
 if [ -n "$wg" ]; then

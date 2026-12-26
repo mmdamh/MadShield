@@ -906,6 +906,7 @@
     <string name="hs_proxy_invalid">Write it as socks5://host:port or http://user:password@host:port.</string>
     <string name="hs_proxy_not_saved">Could not save it (the phone\'s keystore failed).</string>
     <string name="hs_help">Only the first handshake of a connection, a few kilobytes, goes through the helper; then the same connection moves to your own line, so the speed is your line\'s. Cloudflare sets the exit country by where the handshake came from. The helper has to reach the same Cloudflare location as your line (from Iran, one in Germany does). If it will not connect, try another way or turn this off. The public NAT64 gateways are run by volunteers. Experimental: not yet proven on every network. Applies on the next connect.</string>
+    <string name="hs_masque2_note">For MASQUE-2 the account’s connection type has to be Auto or HTTP/3; with the experimental core only IPv4 addresses are used.</string>
     <string name="gool_exit_title">Gool exit country</string>
     <string name="gool_exit_auto">Automatic</string>
     <string name="gool_exit_off">Direct</string>

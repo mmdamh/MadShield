@@ -274,6 +274,11 @@ jobs:
       - name: Patch sing-box (HTTP/2 without ALPN)
         run: python3 native/singbox-patches/h2-no-alpn/apply.py native/sing-box
 
+      # Handshake from abroad (experimental MASQUE core): the handshake goes through a local relay of the app and the
+      # connection then migrates to this line. Off unless MADSHIELD_HANDSHAKE_RELAY is set.
+      - name: Patch sing-box (handshake from abroad)
+        run: python3 native/singbox-patches/handshake-abroad/apply.py native/sing-box
+
       # sing-box 1.15.0-beta.4 needs Go 1.26.11 or newer (its go.mod) and upstream releases it with Go 1.27.5. "1.27" gives
       # the LATEST 1.27 patch release: the Go minor upstream builds this version with (it relies on the
       # badlinkname/checklinkname tags, which a Go minor upstream has not tried may refuse).
@@ -626,6 +631,11 @@ jobs:
       - name: Patch sing-box (HTTP/2 without ALPN)
         run: python3 native/singbox-patches/h2-no-alpn/apply.py native/sing-box
 
+      # Handshake from abroad (experimental MASQUE core): the handshake goes through a local relay of the app and the
+      # connection then migrates to this line. Off unless MADSHIELD_HANDSHAKE_RELAY is set.
+      - name: Patch sing-box (handshake from abroad)
+        run: python3 native/singbox-patches/handshake-abroad/apply.py native/sing-box --with-test
+
       - name: Install Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -642,6 +652,11 @@ jobs:
             -tags "with_utls,with_wireguard,with_quic,badlinkname,tfogo_checklinkname0" \
             -ldflags "$(cat release/LDFLAGS) -s -w -buildid=" ./cmd/sing-box
           "$GITHUB_WORKSPACE/sb" version | head -3
+
+      # A real QUIC server on loopback: the handshake arrives from the relay, the connection moves, the relay goes away.
+      - name: Test the handshake-from-abroad patch
+        working-directory: native/sing-box
+        run: go test -count=1 -tags "with_utls,with_quic,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" -run MadShield -v ./transport/http/
 
       - name: sing-box check on every golden file
         run: |

@@ -260,7 +260,8 @@ object Masque2 {
 
     /** The one settings line for the engine's standard input. Holds the key: never log it. */
     fun settingsJson(
-        a: Masque2Account, socks: String, keepaliveSecs: Int, mtu: Int, udp: Boolean, dns: List<String>, cacheFile: String? = null
+        a: Masque2Account, socks: String, keepaliveSecs: Int, mtu: Int, udp: Boolean, dns: List<String>, cacheFile: String? = null,
+        handshakeVia: String? = null, relayTo: String? = null
     ): String {
         val m = linkedMapOf<String, Any?>(
             "socks" to socks,
@@ -279,6 +280,9 @@ object Masque2 {
         if (a.peerPublicKey.isNotBlank()) m["peer_public_key"] = a.peerPublicKey.trim()
         if (a.sni.isNotBlank()) m["sni"] = a.sni.trim()
         if (!cacheFile.isNullOrBlank()) m["cache_file"] = cacheFile
+        // handshake from abroad (it may hold a proxy's password: like the key, it only goes in on stdin)
+        if (!handshakeVia.isNullOrBlank()) m["handshake_via"] = handshakeVia
+        if (!relayTo.isNullOrBlank()) m["relay_to"] = relayTo
         val resolvers = dns.map { it.trim() }.filter { isIp(it) }
         if (resolvers.isNotEmpty()) m["dns"] = resolvers
         return MiniJson.write(m, indent = 0).replace(Regex("\\s*\\n\\s*"), "")
