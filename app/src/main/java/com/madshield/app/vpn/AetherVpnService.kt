@@ -93,6 +93,8 @@ class AetherVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
     /** The engine of THIS connection, chosen once in connect() from the settings snapshot (a change applies at the next connect). */
     @Volatile private var tunEngine: TunEngine? = null
+    /** The usage of the current connection only, whatever the engine's raw counter holds (the Home page). */
+    private val session = SessionTraffic()
     private var healthJob: Job? = null
     private lateinit var engine: EngineProcessManager
     private lateinit var ruleWriter: RuleFileWriter
@@ -138,6 +140,7 @@ class AetherVpnService : VpnService() {
         screen = ScreenWatcher(this)
         DiagnosticsHub.engineCpuTicks = { engine.cpuTicks() }
         DiagnosticsHub.tunCounters = { tunEngine?.counters() }
+        DiagnosticsHub.sessionTraffic = { session.sample(tunEngine?.counters()) }
         DiagnosticsHub.tunRunning = { tunEngine?.let { e -> runCatching { e.isRunning() }.getOrNull() } }
         DiagnosticsHub.tunEngineId = { tunEngine?.id }
         DiagnosticsHub.udpView = { DiagnosticsHub.UdpView(engine.udpCarried(), engine.udpStats()) }
@@ -145,6 +148,7 @@ class AetherVpnService : VpnService() {
         // Connections and Usage pages (update26): they read through these hooks only while they are on screen.
         usage = UsageRecorder(UsageFile.read(filesDir)) { text -> UsageFile.write(filesDir, text) }
         InsightHub.connections = { engine.connectionsSnapshot() }
+        InsightHub.ownerOf = { AppOwner.uidOf(this, it) }
         InsightHub.closeConnection = { id -> engine.closeConnection(id) }
         InsightHub.closeAllConnections = { engine.closeAllConnections() }
         InsightHub.flushUsage = { sampleUsage(true) }
@@ -214,13 +218,14 @@ class AetherVpnService : VpnService() {
                             "native tunnel bridge unavailable: ${TProxyService.loadFailure ?: "unknown"}"
                         )
                     }
-                    HevEngine(this)
+                    HevEngine(this) { engine.appTagsWanted }
                 }
                 TunEngineId.SINGBOX_TUN -> SingBoxTunEngine(this)
             }
         }
         RingLogBuffer.append("[vpn] tunnel engine: ${tunEngine?.id?.stored}")
         usage.newConnection() // the counters of a new connection start over: set a fresh baseline at the next sample
+        session.newConnection()
         // Android treats "allow only these apps" with an empty list as "allow every app". Starting anyway would
         // capture the whole phone although the user asked for a handful of apps (or none), so refuse with a reason.
         if (baseConfig.appSelectionMode == AppSelectionMode.INCLUDE_ONLY_SELECTED && baseConfig.selectedPackages.isEmpty()) {
@@ -433,15 +438,19 @@ class AetherVpnService : VpnService() {
 
     /** Stops the engine of this connection (each engine ignores the call when it is not running). */
     private fun stopBridge() {
-        runCatching { tunEngine?.stop() }
+        val e = tunEngine ?: return
+        session.engineStopping(runCatching { e.counters() }.getOrNull()) // the last bytes, while the counter still holds them
+        runCatching { e.stop() }
     }
 
     /** @return true if the engine accepted the TUN fd. Sets the Error state itself on failure. */
     private suspend fun bridgeTunToEngine(config: EngineConfig): Boolean {
         val fd = tunFd ?: return false
         val e = tunEngine ?: return false
+        // Read BEFORE the start: an interface counter already holds earlier traffic, which is not this connection's.
+        val startedFrom = if (e.countsFromZero) TunCounters(null, 0, null, 0) else runCatching { e.counters() }.getOrNull()
         return when (val r = e.start(fd, config)) {
-            StartResult.Ok -> true
+            StartResult.Ok -> { session.engineStarted(startedFrom); true }
             is StartResult.Failed -> {
                 AetherController.setState(ConnectionState.Error(r.reason))
                 false
@@ -564,6 +573,7 @@ class AetherVpnService : VpnService() {
                     // while it is off for the idle decision): the same reading feeds the half-open detector, so it costs nothing.
                     val wantCounters = ok && cadence.logCountersEveryTicks > 0 && tick++ % cadence.logCountersEveryTicks == 1
                     val counterRead = idleCounters ?: if (wantCounters) runCatching { tunEngine?.counters() }.getOrNull() else null
+                    if (counterRead != null) session.sample(counterRead) // free: the reading is taken anyway
                     if (counterRead != null) { ctrNowTotal = counterRead.txBytes + counterRead.rxBytes; ctrNowAt = android.os.SystemClock.elapsedRealtime() }
                     if (ok && counterRead != null) {
                         // Sending, and nothing comes back for a while (or everything is stale after a wake): ONE real end-to-end
@@ -823,6 +833,7 @@ class AetherVpnService : VpnService() {
         screen.stop()
         DiagnosticsHub.engineCpuTicks = null
         DiagnosticsHub.tunCounters = null
+        DiagnosticsHub.sessionTraffic = null
         DiagnosticsHub.tunRunning = null
         DiagnosticsHub.tunEngineId = null
         DiagnosticsHub.udpView = null

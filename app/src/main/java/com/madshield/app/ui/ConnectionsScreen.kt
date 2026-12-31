@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,6 +117,10 @@ fun ConnectionsScreen(config: EngineConfig, onBack: () -> Unit) {
     val rates = remember { ConnRates() }
     var rateMap by remember { mutableStateOf<Map<String, ConnRates.Rate>>(emptyMap()) }
     val scope = rememberCoroutineScope()
+    // Which app each row belongs to (row key -> app). Asked of Android only for rows not known yet, only while the page
+    // is open, and kept nowhere else.
+    val pm = LocalContext.current.packageManager
+    val apps = remember { mutableStateMapOf<String, AppFace>() }
     // Closing a socket is done off the main thread; the list is refreshed right after.
     fun act(block: () -> Unit) {
         scope.launch {
@@ -130,6 +136,20 @@ fun ConnectionsScreen(config: EngineConfig, onBack: () -> Unit) {
             val hook = InsightHub.connections
             running = hook != null
             val now = hook?.invoke()
+            if (now != null) {
+                val rowsNow = now.active + now.blocked
+                val unknown = rowsNow.filter { (it.uid >= 0 || it.tag != null) && rowKey(it) !in apps }
+                if (unknown.isNotEmpty()) {
+                    val found = withContext(Dispatchers.IO) {
+                        unknown.mapNotNull { c ->
+                            val uid = if (c.uid >= 0) c.uid else c.tag?.let { InsightHub.ownerOf?.invoke(it) } ?: -1
+                            AppFaces.ofUid(pm, uid)?.let { rowKey(c) to it }
+                        }
+                    }
+                    apps.putAll(found.toMap())
+                }
+                apps.keys.retainAll(rowsNow.mapTo(HashSet()) { rowKey(it) })
+            }
             snap = now
             rateMap = if (now != null) rates.update(now.active, System.nanoTime() / 1_000_000L) else emptyMap<String, ConnRates.Rate>().also { rates.reset() }
             delay(2000)
@@ -145,7 +165,12 @@ fun ConnectionsScreen(config: EngineConfig, onBack: () -> Unit) {
         ConnFilter.BLOCKED -> s.blocked
     }.filter {
         protoFilter == ProtoFilter.ANY || (protoFilter == ProtoFilter.UDP) == (it.proto == ConnProto.UDP)
-    }.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.port.toString() == q }
+    }.filter {
+        q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.port.toString() == q ||
+            apps[rowKey(it)]?.label?.contains(q, ignoreCase = true) == true
+    }
+    // Icons only when the tunnel says which app a socket is (hev engine, Android 10+); otherwise rows look as before.
+    val withIcons = s != null && (s.active.any { it.tag != null } || s.blocked.any { it.uid >= 0 })
 
     MadLazyScreen(
         title = stringResource(R.string.conn_title),
@@ -212,12 +237,12 @@ fun ConnectionsScreen(config: EngineConfig, onBack: () -> Unit) {
     ) {
         items(
             rows,
-            key = { (if (it.route == RouteAction.BLOCK) "b" else "a") + ConnRates.key(it) },
+            key = { rowKey(it) },
             contentType = { "connection" }
         ) { c ->
             // animateItem: rows that open, close or change filter slide into place instead of jumping.
             ConnRow(
-                c, config, rateMap[ConnRates.key(c)], onOpen = { detail = c },
+                c, config, rateMap[ConnRates.key(c)], apps[rowKey(c)], withIcons, onOpen = { detail = c },
                 onClose = { act { InsightHub.closeConnection?.invoke(c.id) } },
                 modifier = Modifier.animateItem()
             )
@@ -226,13 +251,16 @@ fun ConnectionsScreen(config: EngineConfig, onBack: () -> Unit) {
 
     detail?.let { c ->
         MadSheet(onDismiss = { detail = null }) {
-            DetailSheet(c, config, rateMap[ConnRates.key(c)]) {
+            DetailSheet(c, config, rateMap[ConnRates.key(c)], apps[rowKey(c)]) {
                 act { InsightHub.closeConnection?.invoke(c.id) }
                 detail = null
             }
         }
     }
 }
+
+/** One row's identity on this page: a refused request and an open connection can share a number. */
+private fun rowKey(c: ConnView): String = (if (c.route == RouteAction.BLOCK) "b" else "a") + ConnRates.key(c)
 
 @Composable
 private fun Summary(s: ConnSnapshot, rates: Map<String, ConnRates.Rate>) {
@@ -287,7 +315,8 @@ private fun outboundLabel(route: RouteAction, config: EngineConfig): String = wh
 
 @Composable
 private fun ConnRow(
-    c: ConnView, config: EngineConfig, rate: ConnRates.Rate?, onOpen: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier
+    c: ConnView, config: EngineConfig, rate: ConnRates.Rate?, app: AppFace?, withIcons: Boolean,
+    onOpen: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier
 ) {
     val blocked = c.route == RouteAction.BLOCK
     val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr)
@@ -296,7 +325,18 @@ private fun ConnRow(
             Modifier.fillMaxWidth().madClick(onOpen).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(routeColor(c.route)))
+            if (withIcons) {
+                // the app's icon, with the route colour as a small dot on its corner
+                Box {
+                    AppIcon(app)
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).size(12.dp).clip(CircleShape)
+                            .background(Mad.colors.card).padding(2.dp).clip(CircleShape).background(routeColor(c.route))
+                    )
+                }
+            } else {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(routeColor(c.route)))
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
@@ -306,7 +346,7 @@ private fun ConnRow(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MadTag(stringResource(if (c.proto == ConnProto.UDP) R.string.conn_proto_udp else R.string.conn_proto_tcp))
                     Text(
-                        ":${c.port}  ·  ${outboundLabel(c.route, config)}" +
+                        (app?.let { "${it.label}  ·  " } ?: "") + ":${c.port}  ·  ${outboundLabel(c.route, config)}" +
                             (if (blocked) (if (c.repeat > 1) "  ·  × ${c.repeat}" else "") else "  ·  ${formatAge(c.ageMs)}"),
                         style = mono, color = Mad.colors.inkSub, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
@@ -327,7 +367,7 @@ private fun ConnRow(
 }
 
 @Composable
-private fun DetailSheet(c: ConnView, config: EngineConfig, rate: ConnRates.Rate?, onClose: () -> Unit) {
+private fun DetailSheet(c: ConnView, config: EngineConfig, rate: ConnRates.Rate?, app: AppFace?, onClose: () -> Unit) {
     val mono = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFamily, textDirection = TextDirection.Ltr)
     MadPad(vertical = 4.dp) {
         Text(c.name, style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Ltr), color = Mad.colors.ink)
@@ -336,6 +376,16 @@ private fun DetailSheet(c: ConnView, config: EngineConfig, rate: ConnRates.Rate?
                 stringResource(if (c.proto == ConnProto.UDP) R.string.conn_proto_udp else R.string.conn_proto_tcp),
             style = mono, color = Mad.colors.inkSub, modifier = Modifier.padding(top = 4.dp)
         )
+        if (app != null) {
+            Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(app, 40.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(app.label, style = MaterialTheme.typography.bodyLarge.followLayout(), color = Mad.colors.ink)
+                    Text(app.packageName, style = mono, color = Mad.colors.inkSub)
+                }
+            }
+        }
     }
     MadGroup(header = stringResource(R.string.conn_path), modifier = Modifier.padding(top = 12.dp)) {
         val hops = buildList {

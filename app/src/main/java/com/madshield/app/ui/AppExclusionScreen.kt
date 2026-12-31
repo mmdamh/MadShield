@@ -177,6 +177,8 @@ fun AppExclusionScreen(
                         Checkbox(checked = checked, onCheckedChange = null)
                         Spacer(Modifier.width(12.dp))
                     }
+                    AppIcon(rememberAppFace(packageManager, app.packageName))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (app.isSystem) "${app.label}  ·  ${stringResource(R.string.apps_system_badge)}" else app.label,

@@ -33,7 +33,11 @@ data class ConnView(
     val downBytes: Long,
     /** How many identical refused requests this row stands for (always 1 for a live connection). */
     val repeat: Int = 1,
-    val proto: ConnProto = ConnProto.TCP
+    val proto: ConnProto = ConnProto.TCP,
+    /** The app's own address pair, for looking up which app a live row belongs to; null when the engine did not say. */
+    val tag: FlowTag? = null,
+    /** The app's uid when it was already looked up (refused requests: their socket is gone a moment later); -1 = unknown. */
+    val uid: Int = -1
 )
 
 data class ConnSnapshot(
@@ -71,7 +75,8 @@ class TrackedConn internal constructor(
     val openedAtMs: Long,
     private val upTotal: AtomicLong,
     private val downTotal: AtomicLong,
-    private val closer: () -> Unit
+    private val closer: () -> Unit,
+    internal val tag: FlowTag? = null
 ) {
     private val up = AtomicLong()
     private val down = AtomicLong()
@@ -107,7 +112,7 @@ class ConnTracker(private val clock: () -> Long = { System.nanoTime() / 1_000_00
 
     private class Refused(
         val id: Long, val name: String, val hasName: Boolean, val port: Int, val proto: ConnProto,
-        var atMs: Long, var count: Int
+        var atMs: Long, var count: Int, var uid: Int
     )
 
     private val seq = AtomicLong()
@@ -121,14 +126,14 @@ class ConnTracker(private val clock: () -> Long = { System.nanoTime() / 1_000_00
     private val blockedTotal = AtomicLong()
 
     /** Registers a connection that is carried ([route] must not be BLOCK). [closer] closes its sockets. */
-    fun open(name: String, hasName: Boolean, port: Int, route: RouteAction, closer: () -> Unit): TrackedConn {
+    fun open(name: String, hasName: Boolean, port: Int, route: RouteAction, tag: FlowTag? = null, closer: () -> Unit): TrackedConn {
         val direct = route == RouteAction.DIRECT
         val c = TrackedConn(
             id = seq.incrementAndGet(), name = name, hasName = hasName, port = port, route = route,
             openedAtMs = clock(),
             upTotal = if (direct) directUp else vpnUp,
             downTotal = if (direct) directDown else vpnDown,
-            closer = closer
+            closer = closer, tag = tag
         )
         if (active.size < MAX_ACTIVE) active[c.id] = c
         return c
@@ -137,7 +142,7 @@ class ConnTracker(private val clock: () -> Long = { System.nanoTime() / 1_000_00
     fun close(c: TrackedConn) { active.remove(c.id) }
 
     /** A request the rules refused. Identical consecutive ones fold into one row with a count. */
-    fun blocked(name: String, hasName: Boolean, port: Int, proto: ConnProto = ConnProto.TCP) {
+    fun blocked(name: String, hasName: Boolean, port: Int, proto: ConnProto = ConnProto.TCP, uid: () -> Int = { -1 }) {
         blockedTotal.incrementAndGet()
         val now = clock()
         synchronized(refused) {
@@ -145,10 +150,11 @@ class ConnTracker(private val clock: () -> Long = { System.nanoTime() / 1_000_00
             if (last != null && last.port == port && last.name == name && last.proto == proto) {
                 last.count++
                 last.atMs = now
+                if (last.uid < 0) last.uid = uid()
                 return
             }
             if (refused.size >= MAX_BLOCKED) refused.removeLast()
-            refused.addFirst(Refused(seq.incrementAndGet(), name, hasName, port, proto, now, 1))
+            refused.addFirst(Refused(seq.incrementAndGet(), name, hasName, port, proto, now, 1, uid()))
         }
     }
 
@@ -161,10 +167,10 @@ class ConnTracker(private val clock: () -> Long = { System.nanoTime() / 1_000_00
         val now = clock()
         // copied first: sorting the live view directly fails when a connection closes while it is being read
         val live = ArrayList(active.values).sortedByDescending { it.id }.map {
-            ConnView(it.id, it.name, it.hasName, it.port, it.route, now - it.openedAtMs, it.upBytes(), it.downBytes())
+            ConnView(it.id, it.name, it.hasName, it.port, it.route, now - it.openedAtMs, it.upBytes(), it.downBytes(), tag = it.tag)
         }
         val gone = synchronized(refused) {
-            refused.map { ConnView(it.id, it.name, it.hasName, it.port, RouteAction.BLOCK, now - it.atMs, 0, 0, it.count, it.proto) }
+            refused.map { ConnView(it.id, it.name, it.hasName, it.port, RouteAction.BLOCK, now - it.atMs, 0, 0, it.count, it.proto, uid = it.uid) }
         }
         return ConnSnapshot(
             active = live,

@@ -88,6 +88,8 @@ class RouteFront(
     }
 
     @Volatile private var server: ServerSocket? = null
+    /** The uid of the app behind a [FlowTag], or -1. Asked only for refused requests; open rows are looked up by the page. */
+    @Volatile var ownerOf: ((FlowTag) -> Int)? = null
     private val live: MutableSet<Socket> = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
     private val pool: ExecutorService = Executors.newCachedThreadPool { r ->
         Thread(r, "route-front").apply { isDaemon = true }
@@ -105,7 +107,7 @@ class RouteFront(
     private val relay: UdpRelay? = if (options.udpCapable) {
         UdpRelay(
             upstreamPort, matcher, options.resolver, options.directResolver, options.guardFakeIps, log, options.udpTuning,
-            onBlocked = { name, hasName, port -> tracker.blocked(name, hasName, port, ConnProto.UDP) }
+            onBlocked = { name, hasName, port, tag -> tracker.blocked(name, hasName, port, ConnProto.UDP, uid = { ownerUid(tag) }) }
         )
     } else null
     private val nRefusedFake = AtomicLong()
@@ -242,14 +244,23 @@ class RouteFront(
             val cin = client.getInputStream()
             val cout = client.getOutputStream()
 
-            // greeting: only "no authentication" is offered (the listener is loopback-only)
+            // greeting: no authentication is needed (the listener is loopback-only). hev may offer a user name that says
+            // which app socket this is (see FlowTag): it is read as information, never as a permission.
             val head = ByteArray(2)
             readFully(cin, head)
             if (head[0].toInt() != 5) return
             val methods = ByteArray(head[1].toInt() and 0xff)
             readFully(cin, methods)
-            if (!methods.contains(0.toByte())) { cout.write(byteArrayOf(5, -1)); cout.flush(); return }
-            cout.write(byteArrayOf(5, 0)); cout.flush()
+            var tag: FlowTag? = null
+            if (methods.contains(2.toByte())) {
+                cout.write(byteArrayOf(5, 2)); cout.flush()
+                val user = readLoginName(cin) ?: return
+                cout.write(byteArrayOf(1, 0)); cout.flush()
+                tag = FlowTag.parse(user)
+            } else {
+                if (!methods.contains(0.toByte())) { cout.write(byteArrayOf(5, -1)); cout.flush(); return }
+                cout.write(byteArrayOf(5, 0)); cout.flush()
+            }
 
             // request
             val rq = ByteArray(4)
@@ -281,7 +292,7 @@ class RouteFront(
             when (cmd) {
                 CMD_CONNECT -> {}
                 CMD_UDP_ASSOCIATE -> {
-                    serveUdpAssociate(client, cin, cout)
+                    serveUdpAssociate(client, cin, cout, tag)
                     return
                 }
                 else -> { reply(cout, 0x07); return }
@@ -310,7 +321,8 @@ class RouteFront(
             when (action) {
                 RouteAction.BLOCK -> {
                     nBlock.incrementAndGet()
-                    tracker.blocked(labelOf(domain, addr), domain != null, port)
+                    // before the reply below: afterwards the app closes its socket and nobody can be found any more
+                    tracker.blocked(labelOf(domain, addr), domain != null, port, uid = { ownerUid(tag) })
                     // A refusal that is certain (not a rule): a retrying app is slowed down after a few tries, per host AND port.
                     if (byPortGate) refuse(cout, domain, 0x02, byRule = false, key = labelOf(domain, addr).lowercase() + ":" + port)
                     else refuse(cout, domain, 0x02, byRule = true)
@@ -353,7 +365,7 @@ class RouteFront(
             val upstream = remote ?: return
             client.soTimeout = 0
             upstream.soTimeout = 0
-            val tc = tracker.open(labelOf(domain, addr), domain != null, port, action) {
+            val tc = tracker.open(labelOf(domain, addr), domain != null, port, action, tag) {
                 closeQuietly(client); closeQuietly(upstream)
             }
             tracked = tc
@@ -467,10 +479,26 @@ class RouteFront(
      * client closing it, the relay ending the association (idle, UDP switched off) or the front stopping all end it.
      * Nothing is relayed when UDP is off or the chain cannot carry it: the client gets "command not supported".
      */
-    private fun serveUdpAssociate(client: Socket, cin: InputStream, cout: OutputStream) {
+    /** The user/password exchange (RFC 1929). @return the user name (the password says nothing), null when malformed. */
+    private fun readLoginName(cin: InputStream): String? {
+        val head = ByteArray(2)
+        readFully(cin, head)
+        if (head[0].toInt() != 1) return null
+        val user = ByteArray(head[1].toInt() and 0xff)
+        readFully(cin, user)
+        val plen = cin.read()
+        if (plen < 0) return null
+        readFully(cin, ByteArray(plen))
+        return String(user, Charsets.US_ASCII)
+    }
+
+    private fun ownerUid(tag: FlowTag?): Int =
+        if (tag == null) -1 else runCatching { ownerOf?.invoke(tag) ?: -1 }.getOrDefault(-1)
+
+    private fun serveUdpAssociate(client: Socket, cin: InputStream, cout: OutputStream, tag: FlowTag?) {
         val r = relay
         if (r == null || !udpOn) { nUdpRefused.incrementAndGet(); reply(cout, 0x07); return }
-        val a = r.open(client)
+        val a = r.open(client, tag)
         if (a == null) { nFailed.incrementAndGet(); reply(cout, 0x01); return }
         nUdp.incrementAndGet()
         try {

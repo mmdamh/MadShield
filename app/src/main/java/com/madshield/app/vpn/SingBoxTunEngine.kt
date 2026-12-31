@@ -63,6 +63,7 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
     }
 
     override val id = TunEngineId.SINGBOX_TUN
+    override val countsFromZero = false // the VPN interface counter can hold everything since boot
 
     @Volatile private var process: Process? = null
     @Volatile private var vpnInterface: String? = null

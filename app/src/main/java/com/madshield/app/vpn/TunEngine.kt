@@ -20,4 +20,6 @@ interface TunEngine {
 
     /** null = unknown. Never zeros for "unknown": the idle logic and the speed line treat null differently from 0. */
     fun counters(): TunCounters?
+    /** True when [counters] starts at zero with every [start]; false when it is a counter that also holds earlier traffic. */
+    val countsFromZero: Boolean
 }

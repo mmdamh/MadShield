@@ -13,12 +13,17 @@ import java.io.File
  * the default engine behaves exactly as before. The strings in [StartResult.Failed] are the ones the service used to put
  * into the Error state itself.
  */
-class HevEngine(private val context: Context) : TunEngine {
+class HevEngine(
+    private val context: Context,
+    /** True when a routing front listens on the SOCKS port and can take the app tag (see FlowTag); asked at every start. */
+    private val appTags: () -> Boolean = { false }
+) : TunEngine {
     companion object {
         private const val BRIDGE_STOP_TIMEOUT_MS = 4_000L
     }
 
     override val id = TunEngineId.HEV
+    override val countsFromZero = true // hev clears its counters when a run ends
 
     /**
      * hev config: tunnel.ipv4/ipv6 MUST equal the VpnService addAddress values
@@ -40,6 +45,9 @@ class HevEngine(private val context: Context) : TunEngine {
               network: ${FakeIp.POOL_NETWORK}
               netmask: ${FakeIp.POOL_NETMASK}
               cache-size: 10000"""
+        // update76: with our patched hev (native/hev-patches) each SOCKS login names the app socket, for the app icons
+        // on the Connections page. Only the loopback front gets it.
+        val tagLine = if (appTags()) "\n              source-tag: 'true'" else ""
         val yaml = """
             tunnel:
               mtu: ${config.effectiveMtu}
@@ -52,7 +60,7 @@ class HevEngine(private val context: Context) : TunEngine {
             socks5:
               port: ${config.socksPort}
               address: ${TunnelConfig.SOCKS_HOST}
-              udp: 'udp'
+              udp: 'udp'$tagLine
             misc:
               tcp-buffer-size: 131072
               udp-recv-buffer-size: 262144

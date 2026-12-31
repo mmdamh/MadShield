@@ -13,6 +13,9 @@ object InsightHub {
 
     @Volatile var closeAllConnections: (() -> Int)? = null
 
+    /** The uid of the app behind a connection row's [FlowTag], or -1. Blocking (one binder call): call it off the main thread. */
+    @Volatile var ownerOf: ((FlowTag) -> Int)? = null
+
     /** Writes the current usage totals to disk now, so the Usage page reads up-to-date numbers. */
     @Volatile var flushUsage: (() -> Unit)? = null
 
@@ -20,6 +23,7 @@ object InsightHub {
         connections = null
         closeConnection = null
         closeAllConnections = null
+        ownerOf = null
         flushUsage = null
     }
 }

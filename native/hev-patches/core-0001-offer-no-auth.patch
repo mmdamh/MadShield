@@ -1,0 +1,35 @@
+diff --git a/src/hev-socks5-client.c b/src/hev-socks5-client.c
+index 68a30d1..8349bd0 100644
+--- a/src/hev-socks5-client.c
++++ b/src/hev-socks5-client.c
+@@ -30,18 +30,27 @@ static int
+ hev_socks5_client_write_auth_methods (HevSocks5Client *self, int flags)
+ {
+     HevSocks5Auth auth;
++    int len = 3;
+     int res;
+ 
+     LOG_D ("%p socks5 client write auth methods", self);
+ 
+     auth.ver = HEV_SOCKS5_VERSION_5;
+     auth.method_len = 1;
+-    if (!self->auth.user || !self->auth.pass)
++    if (!self->auth.user || !self->auth.pass) {
+         auth.methods[0] = HEV_SOCKS5_AUTH_METHOD_NONE;
+-    else
++    } else {
+         auth.methods[0] = HEV_SOCKS5_AUTH_METHOD_USER;
++        /* MadShield: also offer "no login", so a server that knows none still
++         * answers. Not in pipeline mode, which sends the login without asking. */
++        if (!(flags & MSG_MORE)) {
++            auth.method_len = 2;
++            auth.methods[1] = HEV_SOCKS5_AUTH_METHOD_NONE;
++            len = 4;
++        }
++    }
+ 
+-    res = hev_task_io_socket_send (HEV_SOCKS5 (self)->fd, &auth, 3,
++    res = hev_task_io_socket_send (HEV_SOCKS5 (self)->fd, &auth, len,
+                                    MSG_WAITALL | flags, task_io_yielder, self);
+     if (res <= 0) {
+         LOG_I ("%p socks5 client write auth methods", self);

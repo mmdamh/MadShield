@@ -69,6 +69,7 @@ import com.madshield.app.core.ConnectSize
 import com.madshield.app.core.ConnectionMode
 import com.madshield.app.core.ConnectionState
 import com.madshield.app.core.DiagnosticsHub
+import com.madshield.app.core.SessionBytes
 import com.madshield.app.core.DnsPresets
 import com.madshield.app.core.EngineConfig
 import com.madshield.app.core.EngineEnv
@@ -462,9 +463,8 @@ private const val TRAFFIC_POLL_MS = 2_500L
 private data class Traffic(val downBps: Long = 0, val upBps: Long = 0, val totalDown: Long = 0, val totalUp: Long = 0)
 
 /**
- * Live throughput from hev-socks5-tunnel's own counters. Direction mapping (stats[1] = bytes uploaded by apps,
- * stats[3] = bytes downloaded) follows the reference app's field-tested fix. Polled every 2.5 s ONLY while connected
- * and on screen, so it costs nothing in the background.
+ * Live throughput and the usage of this connection (see [com.madshield.app.core.SessionTraffic]). Polled every 2.5 s
+ * ONLY while connected and on screen, so it costs nothing in the background.
  */
 @Composable
 private fun rememberTraffic(active: Boolean): State<Traffic> {
@@ -473,18 +473,18 @@ private fun rememberTraffic(active: Boolean): State<Traffic> {
     LaunchedEffect(active, foreground) {
         if (!active) { state.value = Traffic(); return@LaunchedEffect }
         if (!foreground) return@LaunchedEffect
-        var last: LongArray? = null
+        var last: SessionBytes? = null
         var lastAt = 0L
         while (true) {
-            val s = DiagnosticsHub.tunStats()
-            if (s != null && s.size >= 4) {
+            val s = DiagnosticsHub.sessionTraffic?.invoke()
+            if (s != null) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 val prev = last
                 val secs = ((now - lastAt) / 1000.0).coerceAtLeast(0.5)
                 state.value = Traffic(
-                    downBps = if (prev != null) ((s[3] - prev[3]).coerceAtLeast(0) / secs).toLong() else 0,
-                    upBps = if (prev != null) ((s[1] - prev[1]).coerceAtLeast(0) / secs).toLong() else 0,
-                    totalDown = s[3], totalUp = s[1]
+                    downBps = if (prev != null) ((s.down - prev.down).coerceAtLeast(0) / secs).toLong() else 0,
+                    upBps = if (prev != null) ((s.up - prev.up).coerceAtLeast(0) / secs).toLong() else 0,
+                    totalDown = s.down, totalUp = s.up
                 )
                 last = s
                 lastAt = now

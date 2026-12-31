@@ -750,6 +750,10 @@ jobs:
           test "$(git -C native/hev-socks5-tunnel rev-parse HEAD)" = "$pin"
           git -C native/hev-socks5-tunnel submodule update --init --recursive --depth 1
           echo "hev-socks5-tunnel @ $pin"
+          # update76: our two small patches (native/hev-patches): with `source-tag` in the config each SOCKS login names
+          # the app's socket, for the app icons on the Connections page. git apply stops the build if the pin moved.
+          git -C native/hev-socks5-tunnel apply --verbose "$GITHUB_WORKSPACE/native/hev-patches/0001-source-tag.patch"
+          git -C native/hev-socks5-tunnel/src/core apply --verbose "$GITHUB_WORKSPACE/native/hev-patches/core-0001-offer-no-auth.patch"
 
       - name: Install Android NDK
         id: ndk

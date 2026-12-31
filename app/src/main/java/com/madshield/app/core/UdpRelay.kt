@@ -77,7 +77,7 @@ class UdpRelay(
     private val log: (String) -> Unit,
     private val tuning: Tuning = Tuning(),
     /** Called (on the relay thread, once per flow) for a destination the rules refuse: name or IP, whether it is a name, port. */
-    private val onBlocked: ((String, Boolean, Int) -> Unit)? = null
+    private val onBlocked: ((String, Boolean, Int, FlowTag?) -> Unit)? = null
 ) {
     /** [refuseLoopback] is only switched off by the tests, which can only reach 127.0.0.1. */
     class Tuning(
@@ -116,7 +116,7 @@ class UdpRelay(
     private class DirectRef(val a: Assoc, val d: Direct)
 
     /** One hev UDP flow. Everything but [close] and [port] is touched only by the relay thread. */
-    inner class Assoc internal constructor(internal val control: Socket, internal val ch: DatagramChannel) {
+    inner class Assoc internal constructor(internal val control: Socket, internal val ch: DatagramChannel, internal val tag: FlowTag?) {
         val port: Int = ch.socket().localPort
         /** What the Connections page lists: id, when it opened, where it goes, how it is routed, bytes each way. */
         internal val id: Long = UDP_FLOW_ID_BASE + flowSeq.incrementAndGet()
@@ -224,7 +224,7 @@ class UdpRelay(
             out.add(
                 ConnView(
                     a.id, name, a.flowHasName, a.flowPort, a.flowRoute, nowMs - a.openedAtMs,
-                    a.upBytes, a.downBytes, 1, ConnProto.UDP
+                    a.upBytes, a.downBytes, 1, ConnProto.UDP, a.tag
                 )
             )
         }
@@ -248,7 +248,7 @@ class UdpRelay(
      * association (idle, UDP switched off, front stopping), which is how the thread that waits on it wakes up.
      * @return null when no socket or thread could be made (the caller answers the client with a SOCKS error)
      */
-    fun open(control: Socket): Assoc? {
+    fun open(control: Socket, tag: FlowTag? = null): Assoc? {
         val ch: DatagramChannel
         try {
             ch = DatagramChannel.open()
@@ -264,7 +264,7 @@ class UdpRelay(
         } catch (e: IOException) {
             return null
         }
-        val a = Assoc(control, ch)
+        val a = Assoc(control, ch, tag)
         synchronized(lock) {
             if (stopped) { runCatching { ch.close() }; return null }
             if (!running) {
@@ -443,7 +443,7 @@ class UdpRelay(
     private fun noteFlow(a: Assoc, name: String, hasName: Boolean, port: Int, route: RouteAction) {
         a.flowPort = port; a.flowHasName = hasName; a.flowRoute = route
         a.flowName = name
-        if (route == RouteAction.BLOCK) onBlocked?.invoke(name, hasName, port)
+        if (route == RouteAction.BLOCK) onBlocked?.invoke(name, hasName, port, a.tag)
     }
 
     private fun actionCode(x: RouteAction): Int = when (x) {

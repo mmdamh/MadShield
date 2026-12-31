@@ -7,7 +7,7 @@ and refuses to build if the downloaded commit differs from the pin:
 | Engine | Source | Pinned commit |
 |---|---|---|
 | aether-core (v2.5.0 + ours) | https://github.com/mmdamh/Aether | `bb4f93cfab270d56f663ae4f1588c08af42e41cd` |
-| hev-socks5-tunnel | https://github.com/heiher/hev-socks5-tunnel | `74a76b9eca60f34b72f333f8664d353a0c9adf20` (tag 2.21.0, update63) |
+| hev-socks5-tunnel | https://github.com/heiher/hev-socks5-tunnel | `74a76b9eca60f34b72f333f8664d353a0c9adf20` (tag 2.21.0, update63), with our two patches in `hev-patches/` (update76: `source-tag` names the app socket in the SOCKS login, for app icons) |
 
 The aether-core commit is on our fork of https://github.com/CluvexStudio/Aether:
 upstream's 2.5.0 release plus two changes of our own (`--handshake-via nat64` and

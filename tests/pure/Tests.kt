@@ -627,6 +627,8 @@ fun dohTests() {
     udpProbeTests()
     mtuProbeTests()
     insightTests()
+    appTagFrontTests()
+    sessionTrafficTests()
     fxTests()
     handshakeTests()
 }
@@ -1990,6 +1992,82 @@ private fun insightPart2() {
         check("insight: closeAll ends the rest", f.closeAllConnections() == 1 && waitUntil { f.connections().active.isEmpty() })
         s1.close(); s2.close(); f.stop(); up.close(); echo.close()
     }
+}
+
+/** update76: hev names the app socket in the SOCKS login; the front keeps it with the connection (app icons). */
+private fun appTagFrontTests() {
+    val rules = RouteMatcher.parse("[block]\nblocked.example\n")
+    val up = FakeUpstream(); val port = freePort()
+    val f = RouteFront(port, up.port, rules, RouteFront.Options()) { }
+    val asked = java.util.concurrent.ConcurrentLinkedQueue<FlowTag>()
+    f.ownerOf = { asked.add(it); 10123 }
+    f.start()
+    /** The greeting and login exactly as the patched hev sends them: both methods offered, then user + "-". */
+    fun tagged(user: String, request: ByteArray): Pair<Int, java.net.Socket> {
+        val s = java.net.Socket("127.0.0.1", port); s.soTimeout = 5000
+        val o = s.getOutputStream(); val i = java.io.DataInputStream(s.getInputStream())
+        o.write(byteArrayOf(5, 2, 2, 0)); o.flush()
+        val g = ByteArray(2); i.readFully(g)
+        check("app tag: the front chooses the login method when it is offered", g[0].toInt() == 5 && g[1].toInt() == 2)
+        o.write(byteArrayOf(1, user.length.toByte()) + user.toByteArray() + byteArrayOf(1, '-'.code.toByte())); o.flush()
+        i.readFully(g)
+        check("app tag: the login is accepted", g[0].toInt() == 1 && g[1].toInt() == 0)
+        o.write(request); o.flush()
+        val reply = ByteArray(10); i.readFully(reply)
+        return reply[1].toInt() to s
+    }
+    val (c1, s1) = tagged("ms1|t|10.0.0.2|40000|93.184.216.34|443", reqName("example.com", 443))
+    check("app tag: a tagged connection works like any other", c1 == 0 && echoOk(s1))
+    val row = f.connections().active.single()
+    check("app tag: the row carries the app's own address pair", row.tag == FlowTag(false, "10.0.0.2", 40000, "93.184.216.34", 443))
+    check("app tag: an open row is not looked up by the front (the page does that)", asked.isEmpty() && row.uid == -1)
+    val (cb, sb) = tagged("ms1|t|10.0.0.2|40001|93.184.216.35|443", reqName("blocked.example", 443))
+    sb.close()
+    check("app tag: a refused request is looked up at once, while its socket still exists",
+        cb == 2 && f.connections().blocked.single().uid == 10123 && asked.single().srcPort == 40001)
+    val (c2, s2) = tagged("someone", reqName("plain.example", 80))
+    check("app tag: a user name that is not a tag is ignored, the connection still works", c2 == 0 && f.connections().active.any { it.name == "plain.example" && it.tag == null })
+    val (c3, s3) = socks(port, reqName("other.example", 80))
+    check("app tag: without a login the front behaves as before", c3 == 0 && f.connections().active.any { it.name == "other.example" && it.tag == null })
+    s1.close(); s2.close(); s3.close(); f.stop(); up.close()
+
+    check("app tag: TCP and UDP, IPv4 and IPv6 are read",
+        FlowTag.parse("ms1|u|fd00::2|5353|2606:4700:4700::1111|53") == FlowTag(true, "fd00::2", 5353, "2606:4700:4700::1111", 53))
+    check("app tag: a host name is never accepted (it would start a DNS lookup)",
+        FlowTag.parse("ms1|t|evil.example|1|1.1.1.1|1") == null && FlowTag.parse("ms1|t|1.1.1.1|1|beef.cafe|1") == null)
+    check("app tag: bad numbers and shapes are refused",
+        listOf("", "ms1|t|10.0.0.2|0|1.1.1.1|443", "ms1|x|10.0.0.2|1|1.1.1.1|443", "ms1|t|999.0.0.1|1|1.1.1.1|443",
+            "ms1|t|10.0.0.2|1|1.1.1.1", "ms2|t|10.0.0.2|1|1.1.1.1|443").all { FlowTag.parse(it) == null })
+}
+
+/** update76: the Home page counts only what this connection moved. */
+private fun sessionTrafficTests() {
+    fun c(up: Long, down: Long) = TunCounters(null, up, null, down)
+    val s = SessionTraffic()
+    check("session: nothing is known before an engine runs", s.sample(c(5, 5)) == null)
+
+    // an interface counter that holds everything since boot
+    s.engineStarted(c(9_000_000_000, 50_000_000_000))
+    check("session: earlier traffic in the counter is not this connection's", s.sample(c(9_000_000_100, 50_000_000_900)) == SessionBytes(100, 900))
+    s.engineStopping(c(9_000_000_300, 50_000_001_900))
+    check("session: readings while the engine is stopped are ignored", s.sample(c(9_000_009_000, 50_000_090_000)) == SessionBytes(300, 1900))
+    s.engineStarted(c(9_000_009_000, 50_000_090_000))
+    check("session: a restart in the middle keeps the totals and adds from there", s.sample(c(9_000_009_010, 50_000_090_020)) == SessionBytes(310, 1920))
+
+    s.newConnection()
+    check("session: a new connection starts from nothing", s.sample(c(1, 1)) == null)
+    // hev: counts from zero with every start, so everything it shows is this connection's
+    s.engineStarted(c(0, 0))
+    check("session: a counter that starts at zero is counted whole", s.sample(c(700, 4000)) == SessionBytes(700, 4000))
+    s.engineStopping(c(800, 4100))
+    s.engineStarted(c(0, 0))
+    check("session: hev restarting from zero adds to the same connection", s.sample(c(10, 20)) == SessionBytes(810, 4120))
+    check("session: a counter that went backwards adds nothing", s.sample(c(1, 2)) == SessionBytes(810, 4120))
+    check("session: and counting goes on from there", s.sample(c(11, 22)) == SessionBytes(820, 4140))
+
+    s.newConnection()
+    s.engineStarted(null) // the counter could not be read at the start
+    check("session: without a starting value the first reading is the baseline", s.sample(c(5_000_000, 6_000_000)) == SessionBytes(0, 0) && s.sample(c(5_000_001, 6_000_002)) == SessionBytes(1, 2))
 }
 
 private fun insightPart3() {

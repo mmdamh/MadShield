@@ -459,6 +459,7 @@ class EngineProcessManager(private val context: Context) {
         if (frontOptions != null) {
             val f = RouteFront(config.socksPort, plan.upstreamPort, ruleMatcher ?: RouteMatcher.parse(""), frontOptions) { RingLogBuffer.append(it) }
             try {
+                f.ownerOf = { AppOwner.uidOf(context, it) }
                 f.start()
                 front = f
             } catch (e: IOException) {
@@ -578,6 +579,7 @@ class EngineProcessManager(private val context: Context) {
 
         val f = RouteFront(config.socksPort, plan.upstreamPort, ruleMatcher ?: RouteMatcher.parse(""), options) { RingLogBuffer.append(it) }
         try {
+            f.ownerOf = { AppOwner.uidOf(context, it) }
             f.start()
             front = f
         } catch (e: IOException) {
@@ -1327,6 +1329,12 @@ class EngineProcessManager(private val context: Context) {
 
     /** True when the running front carries UDP, false when it refuses it; null without a front. */
     fun udpCarried(): Boolean? = front?.udpActive
+
+    /**
+     * hev may say which app socket each connection is only to OUR routing front: with no front, hev talks to the core or
+     * chain itself, which knows no login. And only where Android can turn that into an app (see [AppOwner]).
+     */
+    val appTagsWanted: Boolean get() = front != null && AppOwner.supported
 
     // ---- Connections and Usage pages. All null / 0 when no front runs: only the front sees individual connections.
 

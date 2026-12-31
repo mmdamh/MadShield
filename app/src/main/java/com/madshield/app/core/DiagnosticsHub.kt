@@ -30,6 +30,8 @@ object DiagnosticsHub {
      * [tunStats] is [txPackets, txBytes, rxPackets, rxBytes] with 0 for packets an engine does not count.
      */
     @Volatile var tunCounters: (() -> TunCounters?)? = null
+    /** Usage of the current connection only (see [SessionTraffic]); null when no VPN service runs. */
+    @Volatile var sessionTraffic: (() -> SessionBytes?)? = null
     @Volatile var tunRunning: (() -> Boolean?)? = null
     @Volatile var tunEngineId: (() -> TunEngineId?)? = null
 
