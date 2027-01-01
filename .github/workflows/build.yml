@@ -392,6 +392,9 @@ jobs:
       - name: Patch sing-box (TUN file descriptor from the app)
         run: python3 native/singbox-patches/tun-fd/apply.py native/sing-box-tun
 
+      - name: Patch sing-box (tell the app's front which flow each SOCKS session is)
+        run: python3 native/singbox-patches/source-tag/apply.py native/sing-box-tun
+
       # go.mod of this pin says go 1.26.11; upstream builds it with 1.27.4; "1.27" is the latest 1.27 patch release.
       - name: Install Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -692,6 +695,7 @@ jobs:
         run: |
           python3 native/singbox-patches/no-netlink/apply.py native/sing-box-tun
           python3 native/singbox-patches/tun-fd/apply.py native/sing-box-tun
+          python3 native/singbox-patches/source-tag/apply.py native/sing-box-tun
 
       - name: Install Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

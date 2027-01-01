@@ -16,6 +16,8 @@ object EngineEnv {
     const val SINGBOX_BIN = "libsingbox.so"
     /** The experimental sing-box TUN tunnel engine (update24), started by vpn/SingBoxTunEngine, not by EngineProcessManager. */
     const val SINGTUN_BIN = "libsingtun.so"
+    /** "1" makes the sing-box TUN engine tag its SOCKS logins (native/singbox-patches/source-tag). */
+    const val SINGTUN_SOURCE_TAG = "MADSHIELD_SOURCE_TAG"
     /** The Foxy engine (update28), run by [FxCoreProcess]. */
     const val FXVPN_BIN = FxVpn.BIN
     const val MASQUE2_BIN = "libmasque2.so"

@@ -26,8 +26,11 @@ import java.io.InputStreamReader
  * re-attaches it like it does for hev.
  *
  * Counters are the byte counters of the VPN interface (TrafficStats); there are no packet counts.
+ *
+ * [appTags]: while the app's front is the SOCKS server, each SOCKS login carries the flow's app address pair
+ * (native/singbox-patches/source-tag, the format of core/FlowTag), so the Connections page can name the app.
  */
-class SingBoxTunEngine(private val context: Context) : TunEngine {
+class SingBoxTunEngine(private val context: Context, private val appTags: () -> Boolean = { false }) : TunEngine {
     companion object {
         private const val HANDOFF_TIMEOUT_MS = 8_000L
         /** After the fd is handed over the process must stay alive this long: start-up errors end the process at once. */
@@ -140,6 +143,7 @@ class SingBoxTunEngine(private val context: Context) : TunEngine {
                 put("GOMAXPROCS", Chain.GO_MAX_PROCS)   // same caps as Psiphon and the chain: a burst must not spread over every big core
                 put("GOMEMLIMIT", Chain.GO_MEMORY_LIMIT)
                 put(TunFdChannel.ENV_VAR, socketPath)
+                if (appTags()) put(EngineEnv.SINGTUN_SOURCE_TAG, "1") // only our front takes this login
             }
             synchronized(tail) { tail.clear() }
             RingLogBuffer.append("[singtun] starting (mtu=${config.effectiveMtu}, socks=${config.socksPort}, dns=${if (config.mappedDnsActive) "fakeip" else "plain"})")

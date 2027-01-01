@@ -25,6 +25,15 @@ rm -f "$work/drift/protocol/tun/madshield_fd_"*.go
 if python3 "$ROOT/native/singbox-patches/tun-fd/apply.py" "$work/drift" 2>/dev/null; then echo "FAIL: a drifted tree was accepted"; exit 1; fi
 echo "OK: patches apply once and refuse drift"
 
+# source-tag (TUN engine): applies once, refuses a second run and a drifted tree.
+cp -r "$sb" "$work/drift4"
+python3 "$ROOT/native/singbox-patches/source-tag/apply.py" "$sb"
+grep -q "client.DialContext(ctx, network, destination)" "$sb/protocol/socks/outbound.go"
+if python3 "$ROOT/native/singbox-patches/source-tag/apply.py" "$sb" 2>/dev/null; then echo "FAIL: second run was accepted"; exit 1; fi
+sed -i 's/return h.client.DialContext(ctx, network, destination)/return h.client.DialContext(ctx, "x", destination)/' "$work/drift4/protocol/socks/outbound.go"
+if python3 "$ROOT/native/singbox-patches/source-tag/apply.py" "$work/drift4" 2>/dev/null; then echo "FAIL: a drifted tree was accepted"; exit 1; fi
+echo "OK: source-tag patch applies once and refuses drift"
+
 # h2-no-alpn (experimental MASQUE core): applies once, refuses a second run and a drifted tree.
 python3 "$ROOT/native/singbox-patches/h2-no-alpn/apply.py" "$sb"
 grep -q 'negotiated == "" && c.disableVersionFallback' "$sb/transport/http/client_h2.go"
@@ -57,5 +66,5 @@ if [ -n "$wg" ]; then
   echo "OK: wireguard-go patch applies once and refuses a second run"
 fi
 if [ -n "${GO:-}" ]; then
-  (cd "$sb" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$GO" vet -tags "badlinkname,tfogo_checklinkname0" ./protocol/tun/ && echo "OK: protocol/tun compiles for linux/arm64")
+  (cd "$sb" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 "$GO" vet -tags "badlinkname,tfogo_checklinkname0" ./protocol/tun/ ./protocol/socks/ && echo "OK: protocol/tun and protocol/socks compile for linux/arm64")
 fi

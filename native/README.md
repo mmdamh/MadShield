@@ -46,6 +46,8 @@ pin files stay separate so the two binaries can be moved independently again. Bu
 none). Patches applied by CI, each fails the build unless its target matches exactly once
 (`scripts/test-singbox-patches.sh` checks that against the pin):
 
+- `singbox-patches/source-tag` (only `libsingtun.so`; update76): while the app's front is the SOCKS server
+  (`MADSHIELD_SOURCE_TAG=1`), each SOCKS login names the app socket of the flow, for the app icons on Connections.
 - `singbox-patches/no-netlink`: switches off the network-change monitor (netlink is denied to apps on Android 11+).
 - `singbox-patches/tun-fd` (only `libsingtun.so`): the `tun` inbound takes the TUN fd the app already owns. The app sends the
   fd over a unix socket (SCM_RIGHTS) whose path is in the environment variable `MADSHIELD_TUN_FD_SOCKET`; sing-box

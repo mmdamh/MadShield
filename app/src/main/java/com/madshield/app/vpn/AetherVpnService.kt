@@ -220,7 +220,7 @@ class AetherVpnService : VpnService() {
                     }
                     HevEngine(this) { engine.appTagsWanted }
                 }
-                TunEngineId.SINGBOX_TUN -> SingBoxTunEngine(this)
+                TunEngineId.SINGBOX_TUN -> SingBoxTunEngine(this) { engine.appTagsWanted }
             }
         }
         RingLogBuffer.append("[vpn] tunnel engine: ${tunEngine?.id?.stored}")
